@@ -225,6 +225,7 @@ export function loadZ80(machine, bytes) {
   // player off on his own, with nothing pressed afterwards changing his mind.
   machine.keys.fill(0);
   machine.kempston = 0;
+  machine.inPorts.clear();
   machine.border = border;
   machine.bCount = 0;
   machine.recordBorder(border);

@@ -84,12 +84,13 @@ save states.
 
 - **Joystick** at the bottom of the left column in landscape, with **FIRE** across
   the picture on the right and **KEYBOARD** at the top of that column: drag the
-  thumb for eight directions, **FIRE** for the fire button. Kempston (port 0x1F) and
-  the Sinclair/QAOP/Cursor keyboard layouts are selectable in the menu. Kempston
-  also holds the Spectrum's own cursor keys — CAPS SHIFT with 5, 6, 7 and 8 — and
-  0 while FIRE is down, so a game or an editor that reads only the keyboard, a
-  game maker's say, is driven by the stick too; held down, they take the cursor
-  on as a held key did.
+  thumb for eight directions, **FIRE** for the fire button. Kempston (port 0x1F,
+  and every other port that decodes A5 low) and the Sinclair/QAOP/Cursor keyboard
+  layouts are selectable in the menu. Kempston also holds the Spectrum's own
+  cursor keys — CAPS SHIFT with 5, 6, 7 and 8 — and the QAOP keys with SPACE, plus
+  0 while FIRE is down, so a game or an editor that reads only the keyboard, a game
+  maker's say, is driven by the stick too; held down, they take the cursor on as a
+  held key did.
 - **STICK or D-PAD** in **MENU → Joystick** changes the control itself: a stick
   for fine control, or a cross of four fixed directions whose corners give the
   diagonals, which suits games that only know four ways to go.
@@ -105,7 +106,9 @@ save states.
   unload), tape controls, save states, joystick type, volume, scanlines and the
   option to hide the border. Under the machine type it also shows the speed: at
   50 Hz the emulator keeps up with the machine's own clock, and the percentage
-  is how much of the phone's time it takes.
+  is how much of the phone's time it takes. Beside it are the value the stick is
+  sending and the ports the game has read since it started, which is what says
+  whether a game that will not be steered is being given the stick at all.
 - **+ and −** at the top right of the picture zoom the action in and out: from
   half the fitted size up to three times it. While it is zoomed in, drag the
   picture itself to follow the action. Every game starts fitted again, so a picture
@@ -136,5 +139,5 @@ save states.
   import. Neither has BASIC, and neither loads a tape.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 51 checks over the CPU, ULA, tape, AY, snapshots, boot
+`selftest.html` runs 52 checks over the CPU, ULA, tape, AY, snapshots, boot
 ROM and machine code, and reports pass or fail in the page.

@@ -199,6 +199,7 @@ function loop(now) {
   if (paused) { lastFrame = now; frameAcc = 0; return; }
 
   tickSchedule();
+  sweepPointers();
 
   // The machine is clocked by real time rather than by how much sound is
   // queued: iOS stops and restarts an audio graph on its own (an interrupted
@@ -289,7 +290,23 @@ function updateSpeed(busy, frames, now) {
   // A machine that has stopped sits in one small loop; where it is says which
   // routine the game is waiting in, if it ever stops again.
   if (machine.loopAt >= 0) text += ' · waiting at 0x' + hex4(machine.loopAt);
+  // What the stick is sending, and the ports the game has read since it started:
+  // a game that ignores the stick is either not being given it, or asking for it
+  // somewhere the emulator does not answer, and this says which.
+  text += ' · stick ' + hex2(machine.kempston);
+  const ports = [];
+  for (const [p, v] of machine.inPorts) ports.push(hex4(p) + '=' + hex2(v));
+  text += ports.length ? ' · ports read ' + ports.join(' ') : ' · no port read yet';
+  // The keys the app itself is holding down on the machine, which is what a stick
+  // left pressed — or a latched SHIFT — would show up as.
+  const held = new Set([...kb.locked, ...kb.sticky, ...kb.extra, ...kb.down]);
+  text += ' · keys ' + (held.size ? Array.from(held).join(' ') : 'none');
   hint.textContent = text;
+}
+
+function hex2(v) {
+  const s = (v & 0xff).toString(16).toUpperCase();
+  return (s.length < 2 ? '0' : '') + s;
 }
 
 function hex4(v) {
@@ -318,6 +335,10 @@ function watchFrame() {
 function setPaused(flag) {
   paused = flag;
   $('btn-pause').textContent = flag ? 'RESUME' : 'PAUSE';
+  // A finger on the stick when the machine stops is not still there when it
+  // starts again: a direction held through a pause would run the player off on
+  // his own, with every key that follows arriving shifted.
+  releaseControls();
   if (flag) return;
   lastFrame = performance.now();
   frameAcc = 0;
@@ -633,10 +654,14 @@ async function playGame(name, bytes) {
 
 function afterSnapshot() {
   audio.flush();
-  // A snapshot carries no keyboard of its own: a key or a SHIFT lock left down
-  // while it was picked would be read as held by the game it starts.
+  // A snapshot carries no keyboard and no tape of its own: a key or a SHIFT lock
+  // left down while it was picked, and a tape a game before it left running,
+  // would both be read as part of this one — the tape driving the EAR bit of port
+  // 0xFE while the player presses nothing at all.
   kb.clear();
   syncKeyVisuals();
+  releaseControls();
+  machine.tape.stop();
   // A snapshot carries the machine it was made on: the machine type shown in the
   // menu is the one that is running, not the one picked before it.
   settings.model = machine.is128 ? 128 : 48;
@@ -1319,10 +1344,42 @@ function holdPointer(pointerId, release) {
 }
 
 function releasePointer(e) {
+  activePointers.delete(e.pointerId);
   const release = heldPointers.get(e.pointerId);
   if (!release) return;
   heldPointers.delete(e.pointerId);
   release();
+}
+
+// Every pointer the browser says is down. A control whose release never arrives —
+// iOS refuses a capture, the app goes away mid-drag, a system gesture takes over —
+// is let go of by the frame that finds its pointer gone, so the stick cannot be
+// left pushing right, and CAPS SHIFT with it, for the rest of the session.
+const activePointers = new Set();
+
+function sweepPointers() {
+  if (!activePointers.size && !heldPointers.size) return;
+  for (const id of Array.from(heldPointers.keys())) {
+    if (activePointers.has(id)) continue;
+    const release = heldPointers.get(id);
+    heldPointers.delete(id);
+    release();
+  }
+}
+
+// Everything the controls are holding down, let go of at once: the machine is
+// being replaced or put away, and a direction or a key left down is not part of
+// what comes next.
+function releaseControls() {
+  activePointers.clear();
+  for (const release of Array.from(heldPointers.values())) release();
+  heldPointers.clear();
+  joy.dx = 0;
+  joy.dy = 0;
+  joy.fire = false;
+  const stick = $('stick');
+  if (stick) stick.style.transform = 'translate(0,0)';
+  applyJoystick();
 }
 
 function applyJoystick() {
@@ -1362,15 +1419,17 @@ function applyJoystick() {
     if (right) { kb.extra.add('caps'); kb.extra.add('8'); }
     if (joy.fire) kb.extra.add('0');
   } else {
-    // Kempston is not every game's idea of a joystick: a game maker's editor —
-    // AGD's, say — reads the Spectrum's own cursor keys and its 0, so the stick
-    // holds those down alongside sending it to port 0x1F. Held down, they are
-    // what moves that cursor along, as a held key did in 1982.
-    if (left) { kb.extra.add('caps'); kb.extra.add('5'); }
-    if (down) { kb.extra.add('caps'); kb.extra.add('6'); }
-    if (up) { kb.extra.add('caps'); kb.extra.add('7'); }
-    if (right) { kb.extra.add('caps'); kb.extra.add('8'); }
-    if (joy.fire) kb.extra.add('0');
+    // Kempston is not every game's idea of a joystick. The stick holds, alongside
+    // port 0x1F, every key the common keyboard layouts use for the same thing: the
+    // Spectrum's own cursor keys — CAPS SHIFT with 5, 6, 7 and 8 — and the QAOP
+    // keys with SPACE for fire, which is what most 48K games and a game maker's
+    // own editor read. A game that ignores the stick is then one that is reading a
+    // port the emulator does not answer, not one whose keys are never pressed.
+    if (left) { kb.extra.add('caps'); kb.extra.add('5'); kb.extra.add('o'); }
+    if (down) { kb.extra.add('caps'); kb.extra.add('6'); kb.extra.add('a'); }
+    if (up) { kb.extra.add('caps'); kb.extra.add('7'); kb.extra.add('q'); }
+    if (right) { kb.extra.add('caps'); kb.extra.add('8'); kb.extra.add('p'); }
+    if (joy.fire) { kb.extra.add('0'); kb.extra.add('space'); }
   }
   kb.matrixRow();
   syncKeyVisuals();
@@ -1479,6 +1538,9 @@ function setupJoystick() {
 // ---------------------------------------------------------------------- drawer
 function openDrawer() {
   drawerOpen = true;
+  // The menu is used with the same thumb that was on the stick: a direction left
+  // held while it is open is a player running off on his own when it closes.
+  releaseControls();
   $('drawer').classList.remove('hidden');
   $('drawer-backdrop').classList.remove('hidden');
   refreshStateList();
@@ -1787,6 +1849,9 @@ function bindUI() {
         pausedByHide = true;
         setPaused(true);
       }
+      // A finger on the stick when the app goes away never reports its release,
+      // and the control it was holding would still be held when the page returns.
+      releaseControls();
     } else if (pausedByHide) {
       // Coming back is what starts it again: a machine left waiting for a
       // RESUME tap reads as one that has frozen after a while away.
@@ -1799,6 +1864,7 @@ function bindUI() {
 
   // A release is caught wherever the finger is when it happens, so no control is
   // left holding a pointer the browser has already let go of.
+  window.addEventListener('pointerdown', (e) => { activePointers.add(e.pointerId); }, true);
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     window.addEventListener(type, releasePointer, true);
   }

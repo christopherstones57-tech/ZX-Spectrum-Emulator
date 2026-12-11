@@ -63,6 +63,8 @@ export class Machine {
     this.ear = 0;
     this.keys = new Uint8Array(8);
     this.kempston = 0;
+    // The ports the running program has read, with the value each was given.
+    this.inPorts = new Map();
 
     this.frameCount = 0;
     this.frameStartTs = 0;
@@ -129,6 +131,7 @@ export class Machine {
     this.kempston = 0;
     this.keys.fill(0);
     this.ay.reset();
+    this.inPorts.clear();
     this.frameCount = 0;
     this.bCount = 0;
     // A machine that was just reset has not settled anywhere yet: where the last
@@ -173,6 +176,29 @@ export class Machine {
   }
 
   readPort(port) {
+    const value = this.readPortValue(port);
+    this.noteInput(port, value);
+    return value;
+  }
+
+  // Which ports the running program reads, and what each one gave it. A game that
+  // ignores the stick is either reading a port nothing answers on, or reading none
+  // at all, and the ones it does read say which of the two it is.
+  noteInput(port, value) {
+    const p = port & 0xffff;
+    // The keyboard answers on every even port whose low byte is 0xFE, whichever
+    // row its high byte picks: it is one device, and it is one line here.
+    let key;
+    if ((p & 0xff) === 0xfe && (p & 1) === 0) key = 0x00fe;
+    else if ((p & 1) === 1) key = p;
+    else return;
+    if (!this.inPorts.has(key) && this.inPorts.size >= 6) {
+      this.inPorts.delete(this.inPorts.keys().next().value);
+    }
+    this.inPorts.set(key, value);
+  }
+
+  readPortValue(port) {
     if ((port & 1) === 0) {
       // The cassette's EAR line idles high — a stopped player holds it there, as
       // an empty socket does — and only a tape that is running drives it. A game

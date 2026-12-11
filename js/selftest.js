@@ -716,6 +716,21 @@ check('A .z80 load starts with nothing pressed', () => {
   eq(m.kempston, 0, 'the stick is let go of');
 });
 
+// The menu shows what the stick is sending and the ports the game has read, so a
+// game that will not be steered says whether it is not being given the stick, or
+// asking for it somewhere else. The keyboard answers on many ports and is one line.
+check('The machine notes the ports a program reads', () => {
+  const m = new Machine();
+  m.kempston = 0x01;
+  m.readPort(0x001f);
+  m.readPort(0xbffe);
+  eq(m.inPorts.get(0x001f), 0x01, 'the stick, on port 0x1F');
+  eq(m.inPorts.size, 2, 'the keyboard is one line with the stick');
+  eq(m.inPorts.has(0x00fe), true, 'the keyboard, on its own line');
+  m.reset();
+  eq(m.inPorts.size, 0, 'a machine just reset has read nothing');
+});
+
 // --- report ---------------------------------------------------------------
 function report() {
   const passed = results.filter((r) => r.pass).length;
