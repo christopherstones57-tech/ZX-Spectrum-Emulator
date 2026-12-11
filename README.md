@@ -132,10 +132,12 @@ save states.
 - **Boot ROM**: two 16 KB ROMs of the emulator's own in `js/bootrom.js`, one for
   each machine, which run whenever no Sinclair ROM has been imported. The 48K's
   clears the screen to white paper, prints the boot text with its own 8 x 8 font
-  and blinks a cursor from the frame interrupt. The 128K's brings the machine up
-  on a 128's menu — the title bar, its five bars and the lines under them — and
-  reads the keys and the joystick: the cursor keys or the stick move the
-  highlight, ENTER picks a bar, and a picked bar says which Sinclair ROM to
+  and blinks a cursor from the frame interrupt, and that interrupt ticks the 48K
+  frame counter at 23672 as the Sinclair ROM's does, so a `.z80` game that waits
+  for a frame runs with no Sinclair ROM in the machine. The 128K's brings the
+  machine up on a 128's menu — the title bar, its five bars and the lines under
+  them — and reads the keys and the joystick: the cursor keys or the stick move
+  the highlight, ENTER picks a bar, and a picked bar says which Sinclair ROM to
   import. Neither has BASIC, and neither loads a tape.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 

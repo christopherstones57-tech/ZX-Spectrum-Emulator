@@ -3,14 +3,20 @@
 // This is a small Z80 program, assembled here byte by byte, that the machine runs
 // when no Sinclair ROM has been imported: it turns the border white, clears the
 // screen to white paper with black ink, prints the boot text with its own 8 x 8
-// font, then idles while the 50 Hz interrupt blinks a cursor. None of it comes
-// from a Spectrum ROM — it is written for this emulator, so the machine always
-// boots to a screen instead of an empty one.
+// font, then idles while the 50 Hz interrupt counts the frames and blinks a
+// cursor. Its interrupt handler ticks the frame counter at 23672 as the Sinclair
+// ROM's does, so a 48K game that waits for a frame runs with no Sinclair ROM in
+// the machine. None of it comes from a Spectrum ROM — it is written for this
+// emulator, so the machine always boots to a screen instead of an empty one.
 
 const ROM_SIZE = 16384;
 const FONT_AT = 0x0200;  // 64 glyphs, eight bytes each
 const TABLE_AT = 0x0400; // the lines of text
 const COUNTER_AT = 0x5b00; // one byte of RAM the interrupt counts frames in
+// The 48K frame counter at 23672, which a 48K program waits on: the Sinclair
+// ROM's interrupt handler ticks it, and so does this one, so a game that waits
+// for a frame moves a frame at a time with no Sinclair ROM in the machine.
+const FRAME_AT = 0x5c78;
 
 // Screen address of a character cell, row 0-23 and column 0-31.
 function cellAddress(row, col) {
@@ -120,10 +126,13 @@ function assemble() {
   org(0x0000);
   jump(0xc3, 'start'); // JP start
 
-  // 0x0038: the 50 Hz interrupt, which blinks the cursor.
+  // 0x0038: the 50 Hz interrupt, which counts the frames and blinks the cursor.
   org(0x0038);
   db(0xf5);                                  // PUSH AF
   db(0xe5);                                  // PUSH HL
+  db(0x2a, FRAME_AT & 0xff, FRAME_AT >> 8);  // LD HL,(23672): a 48K game's frame
+  db(0x23);                                   // INC HL
+  db(0x22, FRAME_AT & 0xff, FRAME_AT >> 8);  // LD (23672),HL
   db(0x3a, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD A,(counter)
   db(0x3c);                                  // INC A
   db(0x32, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD (counter),A
@@ -163,6 +172,8 @@ function assemble() {
   db(0xed, 0xb0);               // LDIR: fill the attributes
   db(0xaf);                      // XOR A
   db(0x32, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD (counter),A
+  db(0x32, FRAME_AT & 0xff, FRAME_AT >> 8); // LD (23672),A: the 48K frame counter
+  db(0x32, (FRAME_AT + 1) & 0xff, (FRAME_AT + 1) >> 8); // and its high byte
   db(0xdd, 0x21, TABLE_AT & 0xff, TABLE_AT >> 8); // LD IX,table
 
   // Each entry of the table is a cell address, the characters and a nul.
