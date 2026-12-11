@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#08080c">
+<meta name="format-detection" content="telephone=no">
+<title>ZX Spectrum 48K / 128K</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<div id="app">
+  <header id="topbar">
+    <button id="btn-menu" class="chip">MENU</button>
+    <button id="btn-model" class="chip model">48K</button>
+    <div id="tape-chip" class="chip tape hidden">
+      <span class="tape-label">TAPE</span>
+      <span class="tape-bar"><i id="tape-fill"></i></span>
+    </div>
+    <div class="spacer"></div>
+    <button id="btn-save" class="chip">SAVE STATE</button>
+    <button id="btn-pause" class="chip">PAUSE</button>
+  </header>
+
+  <div id="banner" class="hidden"></div>
+
+  <main id="stage">
+    <div id="screen-frame">
+      <canvas id="screen" width="448" height="312"></canvas>
+    </div>
+    <div id="zoom-btns">
+      <button id="btn-zoom-in" class="zoom-btn" aria-label="Zoom in">+</button>
+      <button id="btn-zoom-out" class="zoom-btn" aria-label="Zoom out">−</button>
+    </div>
+  </main>
+
+  <!-- On-screen Spectrum keyboard: part of the column, under the picture and
+       over the joystick, so the picture keeps its height while a game that is
+       typed at — a game maker's, say — has its keys always at hand. -->
+  <div id="keyboard" class="hidden">
+    <div id="kb-tools">
+      <button class="chip" data-kb="load">LOAD ""</button>
+      <button class="chip" data-kb="play">TAPE PLAY</button>
+      <button class="chip" data-kb="rewind">REWIND</button>
+      <button class="chip" data-kb="shift">SHIFT LOCK</button>
+      <button class="chip accent" data-kb="hide">HIDE</button>
+    </div>
+    <div id="kb-grid"></div>
+  </div>
+
+  <section id="controls">
+    <div id="pad-area">
+      <div id="joystick" aria-label="Joystick">
+        <div class="joy-ring"></div>
+        <div id="dpad">
+          <span class="dpad-dir" data-dir="up"></span>
+          <span class="dpad-dir" data-dir="right"></span>
+          <span class="dpad-dir" data-dir="down"></span>
+          <span class="dpad-dir" data-dir="left"></span>
+        </div>
+        <div id="stick"></div>
+      </div>
+      <div id="pad-buttons">
+        <button id="btn-fire" class="fire">FIRE</button>
+        <button id="btn-kb" class="round">KEYBOARD</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Menu drawer -->
+<div id="drawer-backdrop" class="hidden"></div>
+<aside id="drawer" class="hidden">
+  <div class="drawer-head">
+    <h1>ZX Spectrum</h1>
+    <button id="drawer-close" class="chip">CLOSE</button>
+  </div>
+
+  <section class="panel">
+    <h2>Machine</h2>
+    <div class="seg" id="seg-model">
+      <button data-model="48">48K</button>
+      <button data-model="128">128K</button>
+    </div>
+    <p class="hint" id="model-hint"></p>
+    <p class="hint" id="speed-hint"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Boot ROMs</h2>
+    <div class="rom-row">
+      <span class="rom-name">48K ROM</span>
+      <span id="rom48-status" class="rom-status">built-in</span>
+      <button class="chip" data-import="rom48">IMPORT</button>
+    </div>
+    <div class="rom-row">
+      <span class="rom-name">128K ROM</span>
+      <span id="rom128-status" class="rom-status">built-in</span>
+      <button class="chip" data-import="rom128">IMPORT</button>
+    </div>
+    <div class="row-btns">
+      <button class="chip accent hidden" id="btn-unload-roms">UNLOAD BOOT ROMS</button>
+    </div>
+    <p class="hint">The built-in boot ROM runs until you import your own: 16 KB for the 48K, 32 KB for the 128K (the 32 KB file holds both ROMs). Basic and tape loading need a Sinclair ROM. Imported images are kept on this device.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Game</h2>
+    <button class="wide-btn" id="btn-load-tape">Load Tape or Snapshot (.tap .tzx .sna .z80)</button>
+    <div class="tape-info" id="tape-info">No tape inserted</div>
+    <div class="row-btns">
+      <button class="chip" id="btn-tape-play">PLAY</button>
+      <button class="chip" id="btn-tape-stop">STOP</button>
+      <button class="chip" id="btn-tape-rewind">REWIND</button>
+      <button class="chip" id="btn-tape-eject">EJECT</button>
+    </div>
+    <div class="row-btns">
+      <button class="chip" id="btn-autoload">TYPE LOAD ""</button>
+      <button class="chip" id="btn-reset">RESET MACHINE</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Games library</h2>
+    <div class="row-btns">
+      <button class="chip" id="btn-import-folder">IMPORT FOLDER</button>
+      <button class="chip" id="btn-import-games">IMPORT FILES</button>
+    </div>
+    <div class="row-btns">
+      <button class="chip accent hidden" id="btn-clear-games">REMOVE ALL GAMES</button>
+    </div>
+    <input id="game-search" class="search-box" type="search" placeholder="Search the library" autocomplete="off" spellcheck="false">
+    <div class="tape-info" id="game-info">No games in the library</div>
+    <div id="game-list" class="state-list"></div>
+    <p class="hint">A whole folder of games is imported in one go: every .tap, .tzx, .sna and .z80 in it is kept here, so a game is loaded by name instead of picked from the Files app each time. Instructions, artwork and other files beside them are left out.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Save states</h2>
+    <button class="wide-btn" id="btn-make-state">Save current game state</button>
+    <div id="state-list" class="state-list"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Joystick</h2>
+    <div class="seg" id="seg-pad">
+      <button data-pad="stick">STICK</button>
+      <button data-pad="dpad">D-PAD</button>
+    </div>
+    <p class="hint">A stick for fine control, or a cross for four fixed directions with the corners giving diagonals.</p>
+    <div class="seg" id="seg-joy">
+      <button data-joystick="kempston">KEMPSTON</button>
+      <button data-joystick="sinclair">SINCLAIR</button>
+      <button data-joystick="qaop">QAOP</button>
+      <button data-joystick="cursor">CURSOR</button>
+    </div>
+    <p class="hint">Kempston also sends the joystick to port 0x1F; the key layouts press keys on the Spectrum keyboard instead.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Sound &amp; display</h2>
+    <label class="slider-row">
+      <span>Volume</span>
+      <input id="volume" type="range" min="0" max="100" value="80">
+    </label>
+    <label class="switch-row">
+      <span>Scanlines</span>
+      <input id="scanlines-toggle" type="checkbox">
+    </label>
+    <label class="switch-row">
+      <span>Hide border</span>
+      <input id="crop-toggle" type="checkbox">
+    </label>
+    <label class="switch-row">
+      <span>Keep the screen awake</span>
+      <input id="wake-toggle" type="checkbox" checked>
+    </label>
+  </section>
+
+  <p class="footnote">Z80 core, ULA, AY-3-8912 and tape loading emulated. The built-in boot ROM is this emulator's own; Sinclair ROMs are not included.</p>
+</aside>
+
+<div id="toast" class="hidden"></div>
+
+<input id="file-rom48" type="file" accept=".rom,.bin,application/octet-stream" hidden>
+<input id="file-rom128" type="file" accept=".rom,.bin,application/octet-stream" hidden>
+<input id="file-game" type="file" accept=".tap,.tzx,.sna,.z80,application/octet-stream" hidden>
+<!-- Multiple files on every device; a folder on a desktop browser, which lets
+     a whole collection go in at once. iOS ignores webkitdirectory and shows the
+     multi-file picker instead. -->
+<input id="file-games" type="file" multiple accept=".tap,.tzx,.sna,.z80,application/octet-stream" hidden>
+<input id="file-games-folder" type="file" multiple webkitdirectory directory hidden>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

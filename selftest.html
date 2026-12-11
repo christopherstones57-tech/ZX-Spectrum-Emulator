@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ZX Spectrum emulator self test</title>
+<style>
+  html, body {
+    margin: 0;
+    background: #0b0b12;
+    color: #e8e8f2;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  h1 {
+    margin: 18px 16px 6px;
+    font-size: 15px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #f3e6a8;
+  }
+  pre {
+    margin: 10px 16px 30px;
+    padding: 14px;
+    border-radius: 10px;
+    background: #14141d;
+    border: 1px solid #262636;
+    font-size: 12px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  pre.ok { border-color: #2f6a4f; color: #8fe8bf; }
+  pre.bad { border-color: #6a2f37; color: #ffb3ba; }
+</style>
+</head>
+<body>
+<h1>ZX Spectrum emulator self test</h1>
+<pre id="out">Running…</pre>
+<script type="module" src="js/selftest.js"></script>
+</body>
+</html>

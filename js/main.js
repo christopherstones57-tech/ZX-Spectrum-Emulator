@@ -1,0 +1,1877 @@
+// Application: screen, sound, joystick, keyboard, tape, menus and save states.
+
+import { Machine, RASTER_W, RASTER_H } from './machine.js';
+import { BOOT_ROM, BOOT_ROM_128 } from './bootrom.js';
+import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence } from './keys.js';
+import { AudioOutput } from './audio.js';
+import { loadSNA, loadZ80 } from './snapshot.js';
+import * as store from './storage.js';
+
+const $ = (id) => document.getElementById(id);
+
+function showError(message) {
+  const banner = $('banner');
+  if (!banner) return;
+  banner.textContent = message;
+  banner.classList.remove('hidden');
+}
+
+window.addEventListener('error', (e) => {
+  if (e && e.message) showError('Error: ' + e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const reason = e && e.reason;
+  showError('Error: ' + (reason && reason.message ? reason.message : String(reason)));
+});
+
+const machine = new Machine();
+const kb = new SpectrumKeyboard(machine);
+const audio = new AudioOutput();
+// A tape load is run as fast as the phone allows: what is made for the sound
+// card meanwhile is a load played at twenty times its speed, which is noise, so
+// nothing is written to it while the machine is catching up.
+let warping = false;
+machine.onSample = (s) => { if (!warping) audio.write(s); };
+
+const settings = {
+  model: 48,
+  joystick: 'kempston',
+  pad: 'stick',
+  volume: 0.8,
+  crop: false,
+  scanlines: false,
+  wake: true
+};
+
+let rom48 = null;
+let rom128 = null;
+let rom48Bad = false;
+let rom128Bad = false;
+let currentGame = '';
+let running = false;
+let paused = false;
+// A machine paused because the page went away is started again by itself: the
+// person only left the app for a moment and did not press PAUSE.
+let pausedByHide = false;
+let lastFrame = 0;
+let frameAcc = 0;
+
+// ------------------------------------------------------------------ canvas
+const screenEl = $('screen');
+const screenCtx = screenEl.getContext('2d', { alpha: false });
+let imageData = null;
+let pixels32 = null;
+
+// How much larger than the stage the picture may be drawn, so the action can be
+// followed closely on a phone, and smaller again to see all of the border. The
+// zoom is for this session only: every launch and every game start fitted, so a
+// picture left clipped cannot look like a broken machine.
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.5, 2, 3];
+let zoomLevel = 1;
+
+// Where the picture has been dragged to while it is larger than the stage.
+const pan = { x: 0, y: 0 };
+let panPointer = null;
+let panFrom = null;
+
+function setupCanvas() {
+  screenEl.width = settings.crop ? 256 : RASTER_W;
+  screenEl.height = settings.crop ? 192 : RASTER_H;
+  screenCtx.imageSmoothingEnabled = false;
+  imageData = screenCtx.createImageData(screenEl.width, screenEl.height);
+  pixels32 = new Uint32Array(imageData.data.buffer);
+  // A new picture buffer is empty: the next frame is drawn in full.
+  machine.invalidate();
+}
+
+function fitScreen() {
+  const stage = $('stage');
+  const frame = $('screen-frame');
+  const availW = Math.max(60, stage.clientWidth - 10);
+  const availH = Math.max(45, stage.clientHeight - 10);
+  const ar = screenEl.width / screenEl.height;
+  let w = availW;
+  let h = w / ar;
+  if (h > availH) { h = availH; w = h * ar; }
+  const zoom = zoomLevel;
+  stage.classList.toggle('zoomed', zoom > 1);
+  frame.style.width = Math.floor(w * zoom) + 'px';
+  frame.style.height = Math.floor(h * zoom) + 'px';
+  clampPan();
+  applyPan();
+}
+
+// How far the picture may be dragged before its edge comes inside the stage.
+function panLimit() {
+  const stage = $('stage');
+  const frame = $('screen-frame');
+  if (!(zoomLevel > 1)) return { x: 0, y: 0 };
+  return {
+    x: Math.max(0, (frame.offsetWidth - stage.clientWidth) / 2),
+    y: Math.max(0, (frame.offsetHeight - stage.clientHeight) / 2)
+  };
+}
+
+function clampPan() {
+  const limit = panLimit();
+  pan.x = Math.max(-limit.x, Math.min(limit.x, pan.x));
+  pan.y = Math.max(-limit.y, Math.min(limit.y, pan.y));
+}
+
+function applyPan() {
+  const frame = $('screen-frame');
+  frame.style.transform = pan.x || pan.y
+    ? 'translate(' + Math.round(pan.x) + 'px,' + Math.round(pan.y) + 'px)'
+    : '';
+}
+
+function setZoom(level) {
+  zoomLevel = level;
+  pan.x = 0;
+  pan.y = 0;
+  fitScreen();
+}
+
+function stepZoom(up) {
+  const zoom = zoomLevel;
+  const steps = up ? ZOOM_STEPS : ZOOM_STEPS.slice().reverse();
+  for (const step of steps) {
+    if (up ? step > zoom + 0.01 : step < zoom - 0.01) { setZoom(step); return; }
+  }
+}
+
+function applyScanlines() {
+  const w = screenEl.width;
+  const h = screenEl.height;
+  for (let y = 1; y < h; y += 2) {
+    const off = y * w;
+    for (let x = 0; x < w; x++) {
+      const v = pixels32[off + x];
+      const r = ((v & 0xff) * 184) >> 8;
+      const g = (((v >> 8) & 0xff) * 184) >> 8;
+      const b = (((v >> 16) & 0xff) * 184) >> 8;
+      pixels32[off + x] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+    }
+  }
+}
+
+function present() {
+  // A static screen — most of an arcade adventure — is already on the canvas:
+  // neither the 139,776 pixels nor handing them over is worth doing again.
+  if (!machine.present(pixels32, settings.crop)) return;
+  if (settings.scanlines) applyScanlines();
+  screenCtx.putImageData(imageData, 0, 0);
+}
+
+// -------------------------------------------------------------------- audio
+// The sound card is started again whenever it is not running: iOS suspends it
+// when the page goes away, after an interruption, and with the ringers off, and
+// a graph left suspended plays nothing at all. Asking every time costs nothing
+// while it is running.
+let lastAudioTry = 0;
+
+function ensureAudio() {
+  if (audio.ctx && audio.ctx.state === 'running') return;
+  audio.start().then(() => {
+    if (!audio.ctx) return;
+    machine.sampleRate = audio.ctx.sampleRate;
+    machine.tsPerSample = 3500000 / audio.ctx.sampleRate;
+  }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- the loop
+let rafId = 0;
+// One 48K frame: 69888 T-states at 3.5 MHz, which is 50.08 Hz. Running at
+// exactly this keeps the sound and the picture in step, instead of the picture
+// slowly getting ahead of a sound card that is fed 48,000 samples a second.
+const FRAME_MS = 69888 / 3500;
+// Frames run and time spent per second of play: the MENU shows both, so a game
+// that stutters says whether the phone is the limit or something else is.
+const speed = { frames: 0, busy: 0, start: 0 };
+let drawerOpen = false;
+let presentCount = 0;
+// The end of the current racing of a load, and 0 when no load is running.
+let warpUntil = 0;
+
+function loop(now) {
+  rafId = requestAnimationFrame(loop);
+  if (!running) { lastFrame = now; frameAcc = 0; return; }
+  if (paused) { lastFrame = now; frameAcc = 0; return; }
+
+  tickSchedule();
+
+  // The machine is clocked by real time rather than by how much sound is
+  // queued: iOS stops and restarts an audio graph on its own (an interrupted
+  // session, the silent switch), and a machine that waits for it freezes for
+  // as long as it takes, while a full buffer turns into seconds of delay.
+  const dt = Math.min(now - lastFrame, FRAME_MS * 3);
+  lastFrame = now;
+  frameAcc += dt;
+
+  const t0 = performance.now();
+  let frames = 0;
+  while (frameAcc >= FRAME_MS && frames < 3) {
+    machine.runFrame();
+    tickFrameWaiters();
+    frameAcc -= FRAME_MS;
+    frames++;
+  }
+  // A machine slower than the clock keeps its own speed instead of building a
+  // debt it can never pay back, so the picture stays in real time.
+  if (frameAcc > FRAME_MS) frameAcc = FRAME_MS;
+
+  // A load is the CPU waiting for edges the tape already holds: while one is
+  // running, the machine goes at whatever speed the phone can give, so a load
+  // that took a minute in 1982 takes a second or so. A game that sits in the
+  // same kind of loop waiting for a key is not a load, so the racing stops
+  // after a couple of seconds whatever else happens.
+  let warped = 0;
+  if (machine.loading) {
+    if (!warpUntil) warpUntil = performance.now() + 2500;
+    if (performance.now() < warpUntil) {
+      warping = true;
+      const until = performance.now() + 15;
+      do {
+        machine.runFrame();
+        tickFrameWaiters();
+        warped++;
+      } while (machine.loading && warped < 1000 && performance.now() < until);
+      warping = false;
+      // The sound is made for the play clock, not for the warp: start again
+      // from what the machine produces from now on.
+      audio.flush();
+      frameAcc = 0;
+    }
+  } else {
+    warpUntil = 0;
+  }
+
+  // The sound follows the machine; anything more than a quarter of a second
+  // queued is dropped, so what is heard stays with what is seen.
+  if (audio.running) audio.trim(audio.sampleRate * 0.25);
+  else if (now - lastAudioTry > 1000) {
+    // A suspended sound card plays nothing, and it comes back on a tap: it is
+    // asked again once a second so the game is not left silent for good.
+    lastAudioTry = now;
+    ensureAudio();
+  }
+
+  if (frames || warped) {
+    // The menu covers the picture almost completely, so a quarter of the frames
+    // are drawn while it is open: enough to keep the strip beside it alive, and
+    // it leaves the phone free for the menu itself.
+    presentCount++;
+    if (!drawerOpen || (presentCount & 3) === 0) {
+      present();
+      updateTapeChip();
+    }
+  }
+  if (machine.tapeWanted) tapeHint();
+  updateSpeed(performance.now() - t0, frames, now);
+}
+
+function updateSpeed(busy, frames, now) {
+  speed.frames += frames;
+  speed.busy += busy;
+  if (!speed.start) speed.start = now;
+  const span = now - speed.start;
+  if (span < 1000) return;
+  const hz = speed.frames * 1000 / span;
+  const load = speed.busy * 100 / span;
+  speed.frames = 0;
+  speed.busy = 0;
+  speed.start = now;
+  const hint = $('speed-hint');
+  if (!hint || $('drawer').classList.contains('hidden')) return;
+  let text = 'Speed: ' + hz.toFixed(1) + ' Hz, '
+    + Math.round(load) + '% of the clock in use'
+    + (load > 90 ? ' — the phone is the limit' : '');
+  // A machine that has stopped sits in one small loop; where it is says which
+  // routine the game is waiting in, if it ever stops again.
+  if (machine.loopAt >= 0) text += ' · waiting at 0x' + hex4(machine.loopAt);
+  hint.textContent = text;
+}
+
+function hex4(v) {
+  const s = v.toString(16).toUpperCase();
+  return '0000'.slice(s.length) + s;
+}
+
+// iOS can stop calling animation frames while the page is still on screen, and
+// the picture then sits exactly as it was. The machine is run from a timer
+// meanwhile, so a game keeps going instead of waiting for the next frame
+// callback to happen to arrive.
+function watchFrame() {
+  if (!running || paused) return;
+  if (performance.now() - lastFrame < 320) return;
+  lastFrame = performance.now();
+  frameAcc = 0;
+  tickSchedule();
+  machine.runFrame();
+  tickFrameWaiters();
+  present();
+  updateTapeChip();
+}
+
+// Stopping and starting the machine from one place: a machine started again has
+// its clock, its sound and the wake lock put back in order whichever did it.
+function setPaused(flag) {
+  paused = flag;
+  $('btn-pause').textContent = flag ? 'RESUME' : 'PAUSE';
+  if (flag) return;
+  lastFrame = performance.now();
+  frameAcc = 0;
+  // iOS suspends the sound while the page is away, and the samples are made for
+  // its clock, so the audio is started again and what was queued is dropped.
+  ensureAudio();
+  audio.flush();
+  requestWakeLock();
+  present();
+}
+
+// ------------------------------------------------------------- boot and roms
+function romsReady() {
+  return !!(rom48 || rom128);
+}
+
+function bootMachine() {
+  // The built-in ROM stands in for a Sinclair ROM, so the machine always boots
+  // to a screen of its own instead of to an empty memory. Each machine has its
+  // own: the 48 brings its own screen up, and the 128 its menu.
+  machine.setROMs(rom48 || BOOT_ROM, rom128 || BOOT_ROM_128);
+  machine.setMachine(settings.model);
+  machine.updatePages();
+  kb.matrixRow();
+  running = true;
+  paused = false;
+  lastFrame = performance.now();
+  frameAcc = 0;
+  updateModelUI();
+  updateBanner();
+  present();
+  requestWakeLock();
+}
+
+function updateBanner() {
+  const banner = $('banner');
+  if (rom48Bad) {
+    // Say why the machine is not at a BASIC prompt, so the wrong half of a 128K
+    // ROM is not mistaken for a broken emulator.
+    banner.textContent = 'The 48K ROM slot holds the 128K editor ROM, which has no BASIC. '
+      + 'Import the 32 KB 128K file, whose second half is the 48 BASIC ROM, '
+      + 'or a 16 KB 48 BASIC ROM in MENU → Boot ROMs.';
+    banner.classList.remove('hidden');
+    fitScreen();
+    setTimeout(() => { banner.classList.add('hidden'); fitScreen(); }, 12000);
+  } else if (!romsReady()) {
+    banner.textContent = 'Built-in boot ROM — import a 48K or 128K ROM in MENU → Boot ROMs for BASIC and tape loading';
+    banner.classList.remove('hidden');
+    setTimeout(() => {
+      banner.classList.add('hidden');
+      fitScreen();
+    }, 6000);
+  } else if (!machine.tape.inserted) {
+    banner.textContent = 'Load a tape or snapshot from the menu';
+    banner.classList.remove('hidden');
+    setTimeout(() => {
+      if (!machine.tape.inserted) banner.classList.add('hidden');
+      fitScreen();
+    }, 4000);
+  } else {
+    banner.classList.add('hidden');
+  }
+  fitScreen();
+}
+
+// A Sinclair ROM says what it is: the 48 BASIC ROM carries the BASIC error
+// messages, the 128 editor ROM the menu's own text. Both are 16 KB, and a 32 KB
+// 128K image holds the editor ROM first and the 48 BASIC ROM second.
+function romKind(bytes) {
+  let text = '';
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  if (text.indexOf('Nonsense in BASIC') >= 0) return '48';
+  if (text.indexOf('128 BASIC') >= 0 || text.indexOf('Calculator') >= 0) return '128';
+  return 'other';
+}
+
+async function importROM(which, file) {
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    if (which === 'rom48') {
+      if (buf.length === 32768) {
+        const basic = buf.slice(16384, 32768);
+        // The wrong half is refused only when it says what it is: a custom 48
+        // BASIC, whose messages are not the ones looked for, is taken as the ROM
+        // it was imported as.
+        if (romKind(basic) === '128') {
+          throw new Error('That 32 KB file holds no 48 BASIC ROM in its second half.');
+        }
+        rom48 = basic;
+        rom48Bad = false;
+        await store.kvSet('rom48', rom48);
+        if (!rom128 || rom128Bad) {
+          rom128 = buf.slice(0, 16384);
+          rom128Bad = false;
+          await store.kvSet('rom128', rom128);
+        }
+      } else if (buf.length === 16384) {
+        if (romKind(buf) === '128') {
+          throw new Error('That is the 128K editor ROM, which has no BASIC: a 48K machine stops at its © line. Import the 32 KB 128K file (its second half is the 48 BASIC ROM) or a 16 KB 48 BASIC ROM.');
+        }
+        rom48 = buf.slice();
+        rom48Bad = false;
+        await store.kvSet('rom48', rom48);
+      } else {
+        throw new Error('The 48K ROM must be 16384 bytes, or the 32 KB 128K file.');
+      }
+    } else {
+      if (buf.length === 32768) {
+        rom128 = buf.slice(0, 16384);
+        const basic = buf.slice(16384, 32768);
+        if (!rom48 || rom48Bad) {
+          rom48 = basic;
+          rom48Bad = false;
+          await store.kvSet('rom48', rom48);
+        }
+      } else if (buf.length === 16384) {
+        if (romKind(buf) === '48') {
+          throw new Error('That is the 48 BASIC ROM: the 128K slot needs the 128 editor ROM, which comes first in the 32 KB 128K file.');
+        }
+        rom128 = buf.slice();
+      } else {
+        throw new Error('The 128K ROM must be 16384 or 32768 bytes.');
+      }
+      await store.kvSet('rom128', rom128);
+    }
+    updateRomUI();
+    bootMachine();
+    toast('Boot ROM imported');
+  } catch (err) {
+    showError(err.message || 'Could not import that ROM');
+  }
+}
+
+function updateRomUI() {
+  const a = $('rom48-status');
+  const b = $('rom128-status');
+  a.textContent = rom48 ? 'imported (16 KB)'
+    : rom48Bad ? 'the 128K editor ROM — needs 48 BASIC' : 'built-in ROM';
+  a.classList.toggle('ok', !!rom48);
+  b.textContent = rom128 ? 'imported (16 KB)'
+    : rom128Bad ? 'the 48 BASIC ROM — needs the 128 editor' : 'built-in ROM';
+  b.classList.toggle('ok', !!rom128);
+  $('btn-unload-roms').classList.toggle('hidden', !romsReady() && !rom48Bad && !rom128Bad);
+}
+
+function unloadROMs() {
+  rom48 = null;
+  rom128 = null;
+  rom48Bad = false;
+  rom128Bad = false;
+  store.kvDel('rom48').catch(() => {});
+  store.kvDel('rom128').catch(() => {});
+  bootMachine();
+  toast('Boot ROMs unloaded — the built-in ROM is running');
+}
+
+// ------------------------------------------------------------ tape and games
+function updateTapeUI() {
+  const info = $('tape-info');
+  if (!machine.tape.inserted) {
+    info.textContent = 'No tape inserted';
+  } else {
+    const mb = (machine.tape.size / 1024).toFixed(0);
+    info.textContent = machine.tape.name + ' · ' + machine.tape.format + ' · ' + mb + ' KB';
+  }
+  updateTapeChip();
+}
+
+function updateTapeChip() {
+  const chip = $('tape-chip');
+  if (!machine.tape.inserted) { chip.classList.add('hidden'); return; }
+  chip.classList.remove('hidden');
+  // This runs for every frame the machine runs, so the bar and the playing dot
+  // are only touched when they change: writing the width 50 times a second
+  // started a new CSS transition on every frame.
+  const pct = Math.round(machine.tape.progress() * 100);
+  if (pct !== updateTapeChip.pct) {
+    updateTapeChip.pct = pct;
+    $('tape-fill').style.width = pct + '%';
+  }
+  if (machine.tape.playing !== updateTapeChip.playing) {
+    updateTapeChip.playing = machine.tape.playing;
+    chip.classList.toggle('playing', machine.tape.playing);
+  }
+}
+
+// A game that loads a later part from its tape sits in the ROM waiting for one
+// that is not inserted: nothing on screen says so, so the person is told.
+let tapeHintShown = false;
+
+function tapeHint() {
+  if (tapeHintShown) return;
+  tapeHintShown = true;
+  toast('The game is waiting for a tape — load its .tap or .tzx in MENU → Games library');
+}
+
+function updateModelUI() {
+  const chip = $('btn-model');
+  chip.textContent = machine.is128 ? '128K' : '48K';
+  for (const btn of document.querySelectorAll('#seg-model button')) {
+    btn.classList.toggle('active', Number(btn.dataset.model) === settings.model);
+  }
+  $('model-hint').textContent = romsReady()
+    ? 'Your imported ROM runs both machines. The 128K machine also has its AY sound chip.'
+    : 'The built-in boot ROM runs both machines. Import a ROM for BASIC and tape loading.';
+}
+
+// A game picked in the Files app and one picked in the library differ only in
+// where their bytes come from: both are inserted through playGame.
+async function loadGame(file) {
+  let bytes;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch (err) {
+    toast('Could not read that file');
+    return;
+  }
+  await playGame(file.name, bytes);
+}
+
+// A game maker's own editor is named on its tape as well as in its file's name:
+// the first header of a TAP holds the ten characters of its program's name, so a
+// tape called anything at all is still known for what it loads.
+function tapHeaderName(bytes) {
+  if (!bytes || bytes.length < 16 || bytes[2] !== 0x00) return '';
+  let name = '';
+  for (let i = 4; i < 14; i++) {
+    const c = bytes[i] & 0x7f;
+    name += c >= 32 && c < 128 ? String.fromCharCode(c) : ' ';
+  }
+  return name.trim();
+}
+
+async function playGame(name, bytes) {
+  // A game starts fitted: a picture left zoomed from the last one would hide
+  // most of the new game.
+  if (zoomLevel !== 1) setZoom(1);
+  if (!rom48 && !(machine.is128 && rom128)) {
+    toast(rom48Bad
+      ? 'The 48K ROM is the 128K editor ROM — import 48 BASIC to load games'
+      : 'Import a 48 BASIC ROM (MENU → Boot ROMs) to load games');
+    return;
+  }
+  const ext = name.toLowerCase().split('.').pop();
+  currentGame = name.replace(/\.[^.]+$/, '');
+
+  // A 128 runs its own editor ROM's menu and its Tape Loader: with only a 48
+  // BASIC ROM imported the machine boots the built-in ROM, which has no loader,
+  // so nothing would come of a tape. A snapshot carries its own machine instead.
+  if (ext === 'tap' || ext === 'tzx') {
+    if (machine.is128 && !rom128) {
+      toast('Import the 32 KB 128K ROM (MENU → Boot ROMs) to load games on a 128K');
+      return;
+    }
+    try {
+      if (ext === 'tap') machine.tape.loadTAP(bytes, name);
+      else machine.tape.loadTZX(bytes, name);
+    } catch (err) {
+      toast(err.message || 'That tape image could not be read');
+      return;
+    }
+    await store.kvSet('tape', { name, bytes });
+    tapeHintShown = false;
+    updateTapeUI();
+    closeDrawer();
+    toast('Tape inserted — loading as it did from cassette');
+    // A game maker's own editor — AGD's — is typed at as much as played: its
+    // keys are put up under the picture as soon as it is loaded, and stay there.
+    const header = ext === 'tap' ? tapHeaderName(bytes) : '';
+    if (/agd/i.test(name) || /agd/i.test(header)) showKeyboard(true);
+    autoLoadTape();
+    return;
+  }
+
+  if (ext === 'sna') {
+    try {
+      if (bytes.length >= 27 + 49152 + 4 + 5 * 16384) {
+        if (!rom128) { toast('This is a 128K snapshot; import the 128K ROM first'); return; }
+        machine.is128 = true;
+        settings.model = 128;
+        machine.setMachine(128);
+      } else {
+        machine.is128 = settings.model === 128 && !!rom128;
+        machine.setMachine(machine.is128 ? 128 : 48);
+      }
+      loadSNA(machine, bytes);
+    } catch (err) {
+      toast(err.message || 'That snapshot could not be read');
+      return;
+    }
+    closeDrawer();
+    afterSnapshot();
+    return;
+  }
+
+  if (ext === 'z80') {
+    try {
+      loadZ80(machine, bytes);
+    } catch (err) {
+      toast(err.message || 'That snapshot could not be read');
+      return;
+    }
+    closeDrawer();
+    afterSnapshot();
+    return;
+  }
+
+  toast('Use a .tap, .tzx, .sna or .z80 file');
+}
+
+function afterSnapshot() {
+  audio.flush();
+  updateModelUI();
+  updateTapeUI();
+  present();
+  toast('Snapshot loaded — ' + currentGame);
+}
+
+// -------------------------------------------------------------- games library
+// A folder of games is imported once and kept in IndexedDB, so a game is loaded
+// by name from the library instead of through the Files app every time.
+const GAME_EXTS = ['tap', 'tzx', 'sna', 'z80'];
+// A long list is narrowed with the search box rather than scrolled: every row is
+// a few elements, and a phone redraws them on each letter typed.
+const LIBRARY_MAX_ROWS = 60;
+
+let library = [];
+let importing = false;
+
+function gameExt(name) {
+  const m = /\.([a-z0-9]+)$/i.exec(name || '');
+  return m ? m[1].toLowerCase() : '';
+}
+
+function formatSize(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+async function refreshGameList() {
+  try {
+    library = await store.listGames();
+  } catch (err) {
+    library = [];
+  }
+  library.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  renderGameList();
+}
+
+function renderGameList() {
+  const list = $('game-list');
+  const info = $('game-info');
+  const query = $('game-search').value.trim().toLowerCase();
+  const shown = query
+    ? library.filter((g) => g.name.toLowerCase().indexOf(query) >= 0)
+    : library;
+  list.innerHTML = '';
+  // Nothing to remove is nothing to offer.
+  $('btn-clear-games').classList.toggle('hidden', !library.length);
+
+  if (!library.length) {
+    info.textContent = 'No games in the library — import a folder or some files';
+    return;
+  }
+  const total = library.reduce((n, g) => n + (g.size || 0), 0);
+  info.textContent = (library.length === 1 ? '1 game · ' : library.length + ' games · ')
+    + formatSize(total) + (query ? ' · ' + shown.length + ' found' : '');
+  if (query && !shown.length) {
+    const none = document.createElement('div');
+    none.className = 'tape-info';
+    none.textContent = 'No game matches “' + $('game-search').value.trim() + '”';
+    list.appendChild(none);
+    return;
+  }
+
+  for (const rec of shown.slice(0, LIBRARY_MAX_ROWS)) {
+    const row = document.createElement('div');
+    row.className = 'state-item';
+    // Choosing a game is one tap on its row, and it loads straight away, as
+    // picking a file does: the buttons on the row do their own thing instead.
+    row.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('button')) return;
+      playLibraryGame(rec);
+    });
+    const name = document.createElement('span');
+    name.className = 'state-name';
+    name.textContent = rec.name;
+    name.title = rec.name + ' · ' + formatSize(rec.size || 0);
+    const size = document.createElement('span');
+    size.className = 'game-size';
+    size.textContent = formatSize(rec.size || 0);
+    const load = document.createElement('button');
+    load.className = 'chip';
+    load.textContent = 'LOAD';
+    load.addEventListener('click', () => playLibraryGame(rec));
+    const del = document.createElement('button');
+    del.className = 'chip';
+    del.textContent = 'DELETE';
+    del.addEventListener('click', () => removeLibraryGame(rec));
+    row.appendChild(name);
+    row.appendChild(size);
+    row.appendChild(load);
+    row.appendChild(del);
+    list.appendChild(row);
+  }
+
+  if (shown.length > LIBRARY_MAX_ROWS) {
+    const more = document.createElement('div');
+    more.className = 'tape-info';
+    more.textContent = (shown.length - LIBRARY_MAX_ROWS) + ' more — search to narrow the list';
+    list.appendChild(more);
+  }
+}
+
+async function playLibraryGame(rec) {
+  let buf;
+  try {
+    buf = await store.getGameBytes(rec.id);
+  } catch (err) {
+    toast('Could not read that game');
+    return;
+  }
+  if (!buf) {
+    toast('That game is gone from the library — import it again');
+    refreshGameList();
+    return;
+  }
+  await playGame(rec.name, new Uint8Array(buf));
+}
+
+async function removeLibraryGame(rec) {
+  try {
+    await store.deleteGame(rec.id);
+  } catch (err) { /* the row goes anyway */ }
+  refreshGameList();
+}
+
+// Emptying the library is one tap away from the list and the games are only on
+// this device, so it is asked for twice, the second tap within a few seconds.
+let clearArmed = false;
+let clearTimer = 0;
+
+function disarmClear() {
+  clearArmed = false;
+  clearTimeout(clearTimer);
+  $('btn-clear-games').textContent = 'REMOVE ALL GAMES';
+}
+
+async function clearLibrary() {
+  if (!library.length) return;
+  if (!clearArmed) {
+    clearArmed = true;
+    $('btn-clear-games').textContent = 'TAP AGAIN TO REMOVE ALL';
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(disarmClear, 6000);
+    toast('Tap again to remove all ' + library.length + ' games from this device');
+    return;
+  }
+  disarmClear();
+  try {
+    await store.clearGames();
+  } catch (err) {
+    toast('Could not clear the library');
+    return;
+  }
+  await refreshGameList();
+  toast('Games removed — the library is empty');
+}
+
+// A picked folder arrives as every file in it, its subfolders included: the
+// tapes and snapshots are kept and the instructions and artwork beside them are
+// left out.
+async function importGames(files) {
+  if (importing) { toast('Still importing the last folder'); return; }
+  const picked = [];
+  let skipped = 0;
+  for (const file of files) {
+    if (GAME_EXTS.indexOf(gameExt(file.name)) >= 0) picked.push(file);
+    else skipped++;
+  }
+  if (!picked.length) {
+    toast('No .tap, .tzx, .sna or .z80 games in that selection');
+    return;
+  }
+  picked.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+  let known = [];
+  try {
+    known = await store.listGames();
+  } catch (err) {
+    toast('The library needs IndexedDB, which this browser has not');
+    return;
+  }
+  // Importing the same folder again replaces its games instead of doubling them.
+  const byName = new Map();
+  for (const g of known) byName.set(g.name + '|' + g.size, g);
+
+  importing = true;
+  let added = 0;
+  let replaced = 0;
+  let failed = 0;
+  const info = $('game-info');
+  for (let i = 0; i < picked.length; i++) {
+    const file = picked[i];
+    info.textContent = 'Importing ' + (i + 1) + ' of ' + picked.length + ' · ' + file.name;
+    let buf;
+    try {
+      buf = await file.arrayBuffer();
+    } catch (err) {
+      failed++;
+      continue;
+    }
+    const old = byName.get(file.name + '|' + buf.byteLength);
+    const meta = {
+      id: old ? old.id : 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: file.name,
+      ext: gameExt(file.name),
+      size: buf.byteLength,
+      date: Date.now()
+    };
+    try {
+      await store.putGame(meta, buf);
+      byName.set(meta.name + '|' + meta.size, meta);
+      if (old) replaced++; else added++;
+    } catch (err) {
+      failed++;
+    }
+  }
+  importing = false;
+
+  await refreshGameList();
+  const parts = [];
+  if (added) parts.push(added + (added === 1 ? ' game' : ' games') + ' imported');
+  if (replaced) parts.push(replaced + ' replaced');
+  if (skipped) parts.push(skipped + ' not a game');
+  if (failed) parts.push(failed + ' could not be stored');
+  toast(parts.join(' · ') || 'Nothing imported');
+}
+
+// ------------------------------------------------------- typing LOAD ""
+let typeQueue = [];
+let typeStep = null;
+let afterTyping = null;
+
+function startTyping(steps, done) {
+  typeQueue = steps.slice();
+  afterTyping = done || null;
+  if (!typeStep) nextTypeStep();
+}
+
+function nextTypeStep() {
+  if (!typeQueue.length) {
+    typeStep = null;
+    if (afterTyping) {
+      const fn = afterTyping;
+      afterTyping = null;
+      fn();
+    }
+    return;
+  }
+  const keys = typeQueue.shift();
+  // A key is held for a few of the machine's own frames — longer than one
+  // keyboard scan pass, shorter than the ROM's repeat delay — and is then let go
+  // for a longer gap, so the editor is back to reading the keyboard and the next
+  // step is read as a new press. Too short a hold falls into the editor's own
+  // work after the last character and is dropped; held too long, it repeats.
+  typeStep = { keys, phase: 'hold' };
+  for (const id of keys) kb.down.add(id);
+  kb.matrixRow();
+  syncKeyVisuals();
+  afterFrames(8, endKeyHold);
+}
+
+function endKeyHold() {
+  if (!typeStep) return;
+  for (const id of typeStep.keys) kb.down.delete(id);
+  kb.matrixRow();
+  syncKeyVisuals();
+  typeStep.phase = 'gap';
+  afterFrames(10, endKeyGap);
+}
+
+function endKeyGap() {
+  typeStep = null;
+  nextTypeStep();
+}
+
+// A wait counted in the machine's own frames, which is what the keys are held
+// for: the loop runs up to three machine frames for one animation frame, so a key
+// held for a count of animation frames is held long enough for the ROM to repeat.
+const frameWaiters = [];
+
+function afterFrames(count, fn) {
+  frameWaiters.push({ left: count, fn });
+}
+
+function tickFrameWaiters() {
+  for (let i = frameWaiters.length - 1; i >= 0; i--) {
+    if (--frameWaiters[i].left > 0) continue;
+    const fn = frameWaiters[i].fn;
+    frameWaiters.splice(i, 1);
+    fn();
+  }
+}
+
+const schedule = [];
+function after(frames, fn) {
+  schedule.push({ frames, fn });
+}
+function tickSchedule() {
+  for (let i = schedule.length - 1; i >= 0; i--) {
+    if (--schedule[i].frames <= 0) {
+      const fn = schedule[i].fn;
+      schedule.splice(i, 1);
+      fn();
+    }
+  }
+}
+
+function autoLoadTape() {
+  ensureAudio();
+  if (!basicReady()) { toast(noBasicMessage()); return; }
+  machine.reset();
+  audio.flush();
+  present();
+  // Typing before the ROM has reached its prompt lands on the boot message line
+  // instead of the edit line, and ENTER then does nothing useful.
+  waitForPrompt(typeLoad);
+}
+
+// A ROM someone imported is what takes the typed command and reads the tape,
+// whether or not the emulator knows its words. Its own boot ROMs read no keys at
+// all, so a load typed at them leaves nothing but the wrong characters on their
+// screens.
+function basicReady() {
+  return runningRomKind() !== 'other';
+}
+
+// What the ROM in the machine's first page is: 48 BASIC carries its error
+// messages, and the 128's editor ROM the words of its menu. The two are told
+// apart by that text, so a 128K whose ROM slot holds the wrong half — a 48
+// BASIC ROM, say — is not taken for a machine with a menu. A ROM that says
+// neither is a ROM all the same: 48 BASIC of someone's own, a translated one,
+// or a dump whose messages were taken out to make room. It is typed at like any
+// other, and what it took of the command is read back off the screen.
+let romKindOf = { rom: null, kind: 'other' };
+function runningRomKind() {
+  const rom = machine.pages[0];
+  if (rom !== romKindOf.rom) {
+    // The emulator's own ROMs are not BASIC at all, whatever their screens
+    // say: they are read as no ROM, so no load is typed at them.
+    let kind = 'other';
+    if (rom !== BOOT_ROM && rom !== BOOT_ROM_128) {
+      kind = romKind(rom);
+      if (kind === 'other') kind = 'custom';
+    }
+    romKindOf = { rom, kind };
+  }
+  return romKindOf.kind;
+}
+
+function noBasicMessage() {
+  if (machine.is128 && runningRomKind() === '48') {
+    return 'This 128K runs 48 BASIC: import the 32 KB 128K ROM (the 128 editor ROM first) for its menu and 128 BASIC';
+  }
+  if (machine.is128 && !rom128) {
+    return 'Import the 32 KB 128K ROM (MENU → Boot ROMs) to load tapes on a 128K';
+  }
+  return rom48Bad
+    ? 'The 48K ROM is the 128K editor ROM — import 48 BASIC to load games'
+    : 'Import a 48 BASIC ROM (MENU → Boot ROMs) to load a tape';
+}
+
+// The 128's editor ROM prints its copyright line long before the menu is drawn,
+// and the ENTER is aimed at a bar of that menu: the words its bars hold are
+// waited for, so the ENTER is not taken by a half-drawn screen. A bar spells its
+// name on two lines — "Tape" over "Loader" — so it is looked for by the second.
+function menuOnScreen() {
+  const text = machine.screenText();
+  return text.indexOf('Sinclair') >= 0 && text.indexOf('Loader') >= 0;
+}
+
+// Both ROMs print the copyright line as they finish: the 48 prints it last, on
+// the line above the edit line it then opens, and the 128 draws its menu under
+// it. That line is what says the machine is at its prompt — the edit line's own
+// variables cannot: K_CUR (0x5C5B) points at the first character of the line,
+// one past E_LINE (0x5C59), and a reset leaves both holding whatever the last
+// game left there, so neither value says a prompt has been reached.
+function editorReady() {
+  if (machine.frameCount < 100) return false;
+  const kind = runningRomKind();
+  if (kind === 'other') return false;
+  // The 128's editor ROM puts its menu up first, and 128 BASIC opens after it:
+  // the copyright line comes before the menu is drawn, so the menu itself is
+  // what is waited for.
+  if (kind === '128') return menuOnScreen();
+  // The 48 prints its copyright line last, as it opens its edit line, so the
+  // line is only typed at once that message is on the screen.
+  if (kind === '48') return machine.screenText().indexOf('Sinclair') >= 0;
+  // A ROM of no known words — a custom 48 BASIC, or one in another language —
+  // says nothing to wait for. The machine is typed at once it has stopped in one
+  // small loop of its own, which is a machine waiting for a key, or once three
+  // seconds have passed, by which a 48's editor is at its edit line. A command
+  // it did not take is caught on the screen, so a ROM that is not at a prompt
+  // is told so instead of being typed at twice.
+  return machine.loopAt >= 0 || machine.frameCount >= 150;
+}
+
+function waitForPrompt(fn) {
+  let tries = 0;
+  const check = () => {
+    if (editorReady()) { after(15, () => fn(true)); return; }
+    // A machine that never reaches its prompt is not typed at: the keys would
+    // only come out as the wrong characters on whatever its screen holds.
+    if (++tries > 200) { fn(false); return; }
+    after(5, check);
+  };
+  // A fresh ROM needs about two seconds to clear the screen, print its message
+  // and open the edit line; keys typed before that are lost in its boot.
+  after(120, check);
+}
+
+// The command is typed at the bottom of the screen, on the edit line: one the
+// editor has taken is there, and one it never took is not.
+function commandOnScreen() {
+  const rows = machine.screenText().split('\n');
+  const line = (rows[rows.length - 2] + ' ' + rows[rows.length - 1]).toUpperCase();
+  return line.indexOf('LOAD') >= 0 && line.split('"').length > 2;
+}
+
+// Type LOAD "" (or pick the 128's Tape Loader) on the editor that is running
+// now, then start the tape, which is what a multi-load game needs. The tape only
+// starts once the command is really in the edit line: a command that was not
+// taken leaves nothing to load from, and the load would silently do nothing.
+function typeLoad(ready) {
+  ensureAudio();
+  if (!machine.tape.inserted) { toast('Insert a tape first'); return; }
+  if (!basicReady()) { toast(noBasicMessage()); return; }
+  if (ready === false) {
+    toast('The Spectrum is not at a BASIC prompt — tap TYPE LOAD "" again');
+    return;
+  }
+  // A latched CAPS SHIFT or SYMBOL SHIFT turns the typed command into other
+  // characters and its ENTER into nothing, so the keyboard is let go of first.
+  kb.clear();
+  syncKeyVisuals();
+  typeCommand(0);
+}
+
+// The command is typed, checked on the edit line, and typed again over a line
+// that is cleared first when the editor dropped a key: a key that lands while
+// the editor is busy with the last character is lost, and the line then holds
+// part of the command. Nothing is reset for that, so a 128 in 48 BASIC — which
+// 48K games need — stays in 48 BASIC.
+function typeCommand(attempt) {
+  // A 128 in 48 BASIC — which 48K games need — runs the 48K ROM, and the keys
+  // that ask for a load are 48 BASIC's: typing the letters there gives the
+  // keywords those letters stand for, DIM among them, instead of LOAD "".
+  const kind = runningRomKind();
+  // The 128's menu opens on its Tape Loader bar, and picking that bar is the
+  // load: the ROM's own loader then asks the tape for the program. Five cursor
+  // ups wrap round the menu's five bars, so the highlight is back on the top
+  // one — the Tape Loader — wherever it was left.
+  if (kind === '128' && menuOnScreen()) {
+    const picks = [];
+    for (let i = 0; i < 5; i++) picks.push(['caps', '7']);
+    picks.push(['enter']);
+    startTyping(picks, startTape);
+    return;
+  }
+  const editor128 = kind === '128';
+  let steps = loadSequence(editor128);
+  if (attempt) {
+    // CAPS SHIFT + 0 is DELETE, enough of them to empty the line it is on.
+    const clear = [];
+    for (let i = 0; i < 8; i++) clear.push(['caps', '0']);
+    steps = clear.concat(steps);
+  }
+  startTyping(steps, () => {
+    // The editor prints the command as it takes it, so a few of the machine's
+    // frames later it is on the screen — if it was taken at all.
+    afterFrames(8, () => {
+      if (commandOnScreen()) { startTyping([['enter']], startTape); return; }
+      if (attempt >= 2) {
+        toast(kind === 'custom'
+          ? 'The ROM did not take LOAD "" — it may ask for a load in its own way'
+          : 'The Spectrum did not take LOAD "" — import a 48 BASIC ROM in MENU → Boot ROMs');
+        return;
+      }
+      typeCommand(attempt + 1);
+    });
+  });
+}
+
+function startTape() {
+  machine.tape.rewind();
+  // Let the ROM take the typed command before the tape starts running, so its
+  // loading routine is already listening for the pilot tone.
+  afterFrames(6, () => {
+    machine.tape.play(machine.z80.ts);
+    updateTapeUI();
+  });
+}
+
+// --------------------------------------------------------------- save states
+async function saveState() {
+  if (!running) { toast('Nothing is running yet'); return; }
+  try {
+    const state = machine.saveState();
+    const now = new Date();
+    const stamp = now.toLocaleDateString() + ' ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const rec = {
+      id: 'st' + now.getTime().toString(36),
+      name: (currentGame || 'Spectrum') + ' — ' + stamp,
+      date: now.getTime(),
+      machine: state.machine,
+      data: JSON.stringify(state)
+    };
+    await store.putState(rec);
+    await refreshStateList();
+    toast('State saved');
+  } catch (err) {
+    toast('Could not save the state: ' + (err.message || err));
+  }
+}
+
+async function loadState(rec) {
+  try {
+    const state = JSON.parse(rec.data);
+    machine.loadState(state);
+    // The state carries its own ROM image, so the menu keeps showing whichever
+    // ROM was imported rather than adopting it.
+    updateRomUI();
+    updateModelUI();
+    settings.model = machine.is128 ? 128 : 48;
+    audio.flush();
+    present();
+    closeDrawer();
+    toast('State loaded');
+  } catch (err) {
+    toast('Could not load that state');
+  }
+}
+
+async function refreshStateList() {
+  const list = $('state-list');
+  list.innerHTML = '';
+  let items = [];
+  try {
+    items = await store.listStates();
+  } catch (err) {
+    return;
+  }
+  items.sort((a, b) => b.date - a.date);
+  if (!items.length) {
+    const p = document.createElement('div');
+    p.className = 'tape-info';
+    p.textContent = 'No save states yet. Load a game, then save its state here.';
+    list.appendChild(p);
+    return;
+  }
+  for (const rec of items) {
+    const row = document.createElement('div');
+    row.className = 'state-item';
+    const name = document.createElement('span');
+    name.className = 'state-name';
+    name.textContent = rec.name;
+    const load = document.createElement('button');
+    load.className = 'chip';
+    load.textContent = 'LOAD';
+    load.addEventListener('click', () => loadState(rec));
+    const del = document.createElement('button');
+    del.className = 'chip';
+    del.textContent = 'DELETE';
+    del.addEventListener('click', async () => {
+      try { await store.deleteState(rec.id); } catch (e) { /* ignore */ }
+      refreshStateList();
+    });
+    row.appendChild(name);
+    row.appendChild(load);
+    row.appendChild(del);
+    list.appendChild(row);
+  }
+}
+
+// -------------------------------------------------------------------- keyboard
+function buildKeyboard() {
+  const grid = $('kb-grid');
+  grid.innerHTML = '';
+  for (const row of KEYBOARD_ROWS) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'kb-row';
+    for (const id of row) {
+      const k = KEY_BY_ID[id];
+      if (!k) continue;
+      const btn = document.createElement('button');
+      btn.className = 'key' + (k.mod ? ' mod' : '');
+      btn.dataset.key = id;
+      btn.style.flexGrow = String(k.wide || 1);
+
+      const main = document.createElement('span');
+      main.className = 'main';
+      main.textContent = k.main;
+      btn.appendChild(main);
+      if (k.sym) {
+        const sym = document.createElement('span');
+        sym.className = 'sym';
+        sym.textContent = k.sym;
+        btn.appendChild(sym);
+      }
+
+      let pointerId = null;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        ensureAudio();
+        if (pointerId !== null) return;
+        pointerId = e.pointerId;
+        const held = e.pointerId;
+        try { btn.setPointerCapture(held); } catch (err) { /* ignore */ }
+        // A finger lifted anywhere lets this key go: a release the button never
+        // sees would leave the key held down on the Spectrum for good.
+        holdPointer(held, () => {
+          if (pointerId !== held) return;
+          pointerId = null;
+          // The machine reads one keyboard row per frame, so a quick tap can
+          // fall between two reads: keep the key down for a few of its frames,
+          // few enough that the ROM does not take it for a held key and repeat.
+          afterFrames(4, () => {
+            kb.release(id);
+            syncKeyVisuals();
+          });
+          syncKeyVisuals();
+        });
+        kb.press(id);
+        syncKeyVisuals();
+      });
+      rowEl.appendChild(btn);
+    }
+    grid.appendChild(rowEl);
+  }
+}
+
+function syncKeyVisuals() {
+  for (const btn of document.querySelectorAll('.key')) {
+    const id = btn.dataset.key;
+    btn.classList.toggle('on', kb.locked.has(id) || kb.sticky.has(id)
+      || kb.down.has(id) || kb.extra.has(id));
+  }
+  syncShiftLock();
+}
+
+// The SHIFT LOCK chip says what it will do: while the lock is on, CAPS SHIFT is
+// held down and every key is the shifted one, and a tap on it lets it go again.
+function syncShiftLock() {
+  const btn = document.querySelector('[data-kb="shift"]');
+  if (!btn) return;
+  const on = kb.locked.has('caps');
+  btn.classList.toggle('active', on);
+  btn.textContent = on ? 'UNLOCK SHIFT' : 'SHIFT LOCK';
+}
+
+function showKeyboard(show) {
+  const bar = $('keyboard');
+  bar.classList.toggle('hidden', !show);
+  $('btn-kb').classList.toggle('active', show);
+  $('app').classList.toggle('kb-open', show);
+  document.body.classList.toggle('kb-open', show);
+  // Held upright the keys are part of the column, under the picture, so the app
+  // makes no room for them. Held sideways they are a panel over its bottom, and
+  // the app ends above them instead of the keys covering the picture.
+  const overlaid = show && getComputedStyle(bar).position === 'fixed';
+  $('app').style.bottom = overlaid ? (bar.offsetHeight + 8) + 'px' : '';
+  fitScreen();
+  syncKeyVisuals();
+}
+
+// -------------------------------------------------------------------- joystick
+const joy = { dx: 0, dy: 0, fire: false };
+
+// A finger can come up anywhere — off the stick, off FIRE, over the picture — and
+// iOS does not always hand that release to the control the drag started on, since
+// a pointer capture can be refused. A control left holding a pointer that is gone
+// keeps pushing its direction or its button down for the rest of the session, so
+// every release is caught at the window instead.
+const heldPointers = new Map();
+
+function holdPointer(pointerId, release) {
+  heldPointers.set(pointerId, release);
+}
+
+function releasePointer(e) {
+  const release = heldPointers.get(e.pointerId);
+  if (!release) return;
+  heldPointers.delete(e.pointerId);
+  release();
+}
+
+function applyJoystick() {
+  const dz = settings.pad === 'dpad' ? 0.5 : 0.38;
+  const up = joy.dy < -dz;
+  const down = joy.dy > dz;
+  const left = joy.dx < -dz;
+  const right = joy.dx > dz;
+
+  let kemp = 0;
+  if (right) kemp |= 1;
+  if (left) kemp |= 2;
+  if (down) kemp |= 4;
+  if (up) kemp |= 8;
+  if (joy.fire) kemp |= 16;
+  machine.kempston = kemp;
+
+  const dirKeys = ['5', '6', '7', '8', '0', 'caps', 'q', 'a', 'o', 'p', 'space'];
+  for (const id of dirKeys) kb.extra.delete(id);
+  const mode = settings.joystick;
+  if (mode === 'sinclair') {
+    if (left) kb.extra.add('5');
+    if (down) kb.extra.add('6');
+    if (up) kb.extra.add('7');
+    if (right) kb.extra.add('8');
+    if (joy.fire) kb.extra.add('0');
+  } else if (mode === 'qaop') {
+    if (left) kb.extra.add('o');
+    if (down) kb.extra.add('a');
+    if (up) kb.extra.add('q');
+    if (right) kb.extra.add('p');
+    if (joy.fire) kb.extra.add('space');
+  } else if (mode === 'cursor') {
+    if (left) { kb.extra.add('caps'); kb.extra.add('5'); }
+    if (down) { kb.extra.add('caps'); kb.extra.add('6'); }
+    if (up) { kb.extra.add('caps'); kb.extra.add('7'); }
+    if (right) { kb.extra.add('caps'); kb.extra.add('8'); }
+    if (joy.fire) kb.extra.add('0');
+  } else {
+    // Kempston is not every game's idea of a joystick: a game maker's editor —
+    // AGD's, say — reads the Spectrum's own cursor keys and its 0, so the stick
+    // holds those down alongside sending it to port 0x1F. Held down, they are
+    // what moves that cursor along, as a held key did in 1982.
+    if (left) { kb.extra.add('caps'); kb.extra.add('5'); }
+    if (down) { kb.extra.add('caps'); kb.extra.add('6'); }
+    if (up) { kb.extra.add('caps'); kb.extra.add('7'); }
+    if (right) { kb.extra.add('caps'); kb.extra.add('8'); }
+    if (joy.fire) kb.extra.add('0');
+  }
+  kb.matrixRow();
+  syncKeyVisuals();
+  syncPadArrows();
+}
+
+// The cross lights the directions it is holding, so a thumb can see what it
+// pressed without a moving stick under it.
+function syncPadArrows() {
+  const dz = 0.5;
+  for (const el of document.querySelectorAll('.dpad-dir')) {
+    const dir = el.dataset.dir;
+    const on = (dir === 'up' && joy.dy < -dz)
+      || (dir === 'down' && joy.dy > dz)
+      || (dir === 'left' && joy.dx < -dz)
+      || (dir === 'right' && joy.dx > dz);
+    el.classList.toggle('on', on);
+  }
+}
+
+// A stick for fine control, or a cross for four fixed directions: the picture of
+// the control follows the setting, and both feed the same joystick.
+function showPadShape() {
+  $('app').classList.toggle('dpad', settings.pad === 'dpad');
+  for (const btn of document.querySelectorAll('#seg-pad button')) {
+    btn.classList.toggle('active', btn.dataset.pad === settings.pad);
+  }
+  syncPadArrows();
+}
+
+function setupJoystick() {
+  const pad = $('joystick');
+  const stick = $('stick');
+  let pointerId = null;
+
+  const move = (e) => {
+    const r = pad.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    let dx = (e.clientX - cx) / (r.width * 0.34);
+    let dy = (e.clientY - cy) / (r.height * 0.34);
+    const m = Math.hypot(dx, dy);
+    if (m > 1) { dx /= m; dy /= m; }
+    if (settings.pad === 'dpad') {
+      // A cross has four directions and nothing in between: the middle is a
+      // dead zone, and a corner gives the two directions it lies between.
+      const step = 0.5;
+      joy.dx = dx < -step ? -1 : dx > step ? 1 : 0;
+      joy.dy = dy < -step ? -1 : dy > step ? 1 : 0;
+      applyJoystick();
+      return;
+    }
+    joy.dx = dx;
+    joy.dy = dy;
+    stick.style.transform = 'translate(' + (dx * r.width * 0.28).toFixed(1) + 'px,' + (dy * r.height * 0.28).toFixed(1) + 'px)';
+    applyJoystick();
+  };
+
+  const end = () => {
+    joy.dx = 0;
+    joy.dy = 0;
+    stick.style.transform = 'translate(0,0)';
+    applyJoystick();
+  };
+
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    ensureAudio();
+    // The newest finger owns the stick: an older one that was never released
+    // must not leave the stick dead.
+    pointerId = e.pointerId;
+    const id = e.pointerId;
+    holdPointer(id, () => {
+      if (pointerId !== id) return;
+      pointerId = null;
+      end();
+    });
+    try { pad.setPointerCapture(id); } catch (err) { /* ignore */ }
+    move(e);
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (pointerId !== e.pointerId) return;
+    e.preventDefault();
+    move(e);
+  });
+
+  const fire = $('btn-fire');
+  let firePointer = null;
+  fire.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    ensureAudio();
+    firePointer = e.pointerId;
+    const id = e.pointerId;
+    holdPointer(id, () => {
+      if (firePointer !== id) return;
+      firePointer = null;
+      joy.fire = false;
+      applyJoystick();
+    });
+    try { fire.setPointerCapture(id); } catch (err) { /* ignore */ }
+    joy.fire = true;
+    applyJoystick();
+  });
+}
+
+// ---------------------------------------------------------------------- drawer
+function openDrawer() {
+  drawerOpen = true;
+  $('drawer').classList.remove('hidden');
+  $('drawer-backdrop').classList.remove('hidden');
+  refreshStateList();
+  refreshGameList();
+  updateRomUI();
+  updateModelUI();
+  updateTapeUI();
+}
+
+function closeDrawer() {
+  drawerOpen = false;
+  $('drawer').classList.add('hidden');
+  $('drawer-backdrop').classList.add('hidden');
+}
+
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.remove('hidden');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+// ------------------------------------------------------------------- wake lock
+let wakeLock = null;
+async function requestWakeLock() {
+  if (!settings.wake) return;
+  if (!('wakeLock' in navigator)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+  } catch (err) {
+    wakeLock = null;
+  }
+}
+
+// --------------------------------------------------------------- input setup
+function fileInput(id, handler) {
+  const input = $(id);
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    if (file) handler(file);
+    input.value = '';
+  });
+}
+
+// A folder pick or a multi-file pick hands over a list: the input is only
+// emptied once every file has been read out of it.
+function filesInput(id, handler) {
+  const input = $(id);
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files || []);
+    if (files.length) await handler(files);
+    input.value = '';
+  });
+}
+
+// A text field in the menu — the library's search box — takes the phone's
+// keyboard itself, so its keys, selection and paste stay with the field.
+function isTypingTarget(target) {
+  const node = target && target.nodeType === 3 ? target.parentNode : target;
+  if (!node || !node.tagName) return false;
+  const tag = node.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || node.isContentEditable === true;
+}
+
+function bindUI() {
+  fileInput('file-rom48', (f) => importROM('rom48', f));
+  fileInput('file-rom128', (f) => importROM('rom128', f));
+  fileInput('file-game', (f) => loadGame(f));
+  filesInput('file-games', (files) => importGames(files));
+  filesInput('file-games-folder', (files) => importGames(files));
+
+  document.addEventListener('click', (e) => {
+    const target = e.target.closest ? e.target.closest('[data-import]') : null;
+    if (!target) return;
+    const which = target.dataset.import;
+    if (which === 'rom48') $('file-rom48').click();
+    else if (which === 'rom128') $('file-rom128').click();
+  });
+
+  $('btn-zoom-in').addEventListener('click', () => stepZoom(true));
+  $('btn-zoom-out').addEventListener('click', () => stepZoom(false));
+
+  // The picture itself is dragged once it is larger than the stage: that is what
+  // following the action means when it is zoomed in.
+  const stage = $('stage');
+  stage.addEventListener('pointerdown', (e) => {
+    if (!(zoomLevel > 1)) return;
+    if (e.target.closest && e.target.closest('.zoom-btn')) return;
+    panPointer = e.pointerId;
+    panFrom = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    e.preventDefault();
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (panPointer !== e.pointerId || !panFrom) return;
+    e.preventDefault();
+    pan.x = panFrom.panX + (e.clientX - panFrom.x);
+    pan.y = panFrom.panY + (e.clientY - panFrom.y);
+    clampPan();
+    applyPan();
+  });
+  const panEnd = (e) => {
+    if (panPointer !== e.pointerId) return;
+    panPointer = null;
+    panFrom = null;
+  };
+  stage.addEventListener('pointerup', panEnd);
+  stage.addEventListener('pointercancel', panEnd);
+
+  $('btn-menu').addEventListener('click', openDrawer);
+  $('drawer-close').addEventListener('click', closeDrawer);
+  $('drawer-backdrop').addEventListener('click', closeDrawer);
+  $('btn-unload-roms').addEventListener('click', () => {
+    unloadROMs();
+    closeDrawer();
+  });
+
+  for (const btn of document.querySelectorAll('#seg-model button')) {
+    btn.addEventListener('click', () => {
+      const model = Number(btn.dataset.model);
+      settings.model = model;
+      store.kvSet('settings', settings).catch(() => {});
+      bootMachine();
+      closeDrawer();
+    });
+  }
+
+  $('btn-model').addEventListener('click', () => {
+    const next = machine.is128 ? 48 : 128;
+    settings.model = next;
+    store.kvSet('settings', settings).catch(() => {});
+    bootMachine();
+  });
+
+  $('btn-load-tape').addEventListener('click', () => $('file-game').click());
+
+  $('btn-import-games').addEventListener('click', () => $('file-games').click());
+  $('btn-import-folder').addEventListener('click', () => $('file-games-folder').click());
+  $('btn-clear-games').addEventListener('click', clearLibrary);
+  // The list is rebuilt for the search, and a letter typed at speed must not
+  // rebuild it on every keystroke.
+  let searchTimer = 0;
+  $('game-search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderGameList, 120);
+  });
+
+  $('btn-tape-play').addEventListener('click', () => {
+    if (!machine.tape.inserted) { toast('Insert a tape first'); return; }
+    ensureAudio();
+    machine.tape.play(machine.z80.ts);
+    updateTapeUI();
+  });
+  $('btn-tape-stop').addEventListener('click', () => {
+    machine.tape.stop();
+    updateTapeUI();
+  });
+  $('btn-tape-rewind').addEventListener('click', () => {
+    machine.tape.rewind();
+    updateTapeUI();
+  });
+  $('btn-tape-eject').addEventListener('click', () => {
+    machine.tape.reset();
+    store.kvDel('tape').catch(() => {});
+    currentGame = '';
+    updateTapeUI();
+  });
+
+  $('btn-autoload').addEventListener('click', () => {
+    if (!machine.tape.inserted) { toast('Insert a tape first'); return; }
+    closeDrawer();
+    // Start from a booted machine and type at its prompt: a game that is running
+    // owns the keyboard, and a machine that is still booting swallows the keys.
+    autoLoadTape();
+  });
+
+  $('btn-reset').addEventListener('click', () => {
+    closeDrawer();
+    // A tape that is in the machine is loaded again after the reset, the way it
+    // was started when it was inserted; a reset with no tape is a plain reset.
+    if (machine.tape.inserted && basicReady()) { autoLoadTape(); return; }
+    machine.reset();
+    audio.flush();
+    present();
+  });
+
+  $('btn-save').addEventListener('click', saveState);
+  $('btn-make-state').addEventListener('click', saveState);
+
+  $('btn-pause').addEventListener('click', () => {
+    pausedByHide = false;
+    setPaused(!paused);
+  });
+
+  $('btn-kb').addEventListener('click', () => {
+    showKeyboard($('keyboard').classList.contains('hidden'));
+  });
+
+  for (const btn of document.querySelectorAll('[data-kb]')) {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.kb;
+      if (act === 'hide') { showKeyboard(false); return; }
+      if (act === 'load') {
+        if (!machine.tape.inserted) { toast('Insert a tape first'); return; }
+        showKeyboard(false);
+        typeLoad();
+        return;
+      }
+      if (act === 'play') {
+        if (!machine.tape.inserted) { toast('Insert a tape first'); return; }
+        ensureAudio();
+        machine.tape.play(machine.z80.ts);
+        updateTapeUI();
+        return;
+      }
+      if (act === 'rewind') {
+        machine.tape.rewind();
+        updateTapeUI();
+        return;
+      }
+      if (act === 'shift') {
+        // SHIFT LOCK holds CAPS SHIFT down until it is tapped again: every key
+        // in between is the shifted one, which a phone with no shift key needs.
+        kb.toggleLock('caps');
+        syncKeyVisuals();
+        return;
+      }
+    });
+  }
+
+  $('volume').addEventListener('input', () => {
+    settings.volume = Number($('volume').value) / 100;
+    audio.setVolume(settings.volume);
+    store.kvSet('settings', settings).catch(() => {});
+  });
+
+  $('scanlines-toggle').addEventListener('change', () => {
+    settings.scanlines = $('scanlines-toggle').checked;
+    store.kvSet('settings', settings).catch(() => {});
+    machine.invalidate();
+    present();
+  });
+
+  $('crop-toggle').addEventListener('change', () => {
+    settings.crop = $('crop-toggle').checked;
+    store.kvSet('settings', settings).catch(() => {});
+    setupCanvas();
+    fitScreen();
+    present();
+  });
+
+  $('wake-toggle').addEventListener('change', () => {
+    settings.wake = $('wake-toggle').checked;
+    store.kvSet('settings', settings).catch(() => {});
+    if (settings.wake) requestWakeLock();
+  });
+
+  const padSeg = document.querySelectorAll('[data-pad]');
+  for (const btn of padSeg) {
+    btn.addEventListener('click', () => {
+      settings.pad = btn.dataset.pad;
+      store.kvSet('settings', settings).catch(() => {});
+      showPadShape();
+    });
+  }
+
+  const joySeg = document.querySelectorAll('[data-joystick]');
+  for (const btn of joySeg) {
+    btn.addEventListener('click', () => {
+      settings.joystick = btn.dataset.joystick;
+      for (const b of joySeg) b.classList.toggle('active', b === btn);
+      store.kvSet('settings', settings).catch(() => {});
+      applyJoystick();
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    // The library's search box takes the phone's keyboard itself, so a letter
+    // typed there is a letter and not a Spectrum key.
+    if (isTypingTarget(e.target)) return;
+    if (kb.physicalDown(e.code)) {
+      e.preventDefault();
+      syncKeyVisuals();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (isTypingTarget(e.target)) return;
+    if (kb.physicalUp(e.code)) {
+      e.preventDefault();
+      syncKeyVisuals();
+    }
+  });
+
+  window.addEventListener('resize', () => { fitScreen(); });
+  window.addEventListener('orientationchange', () => {
+    setTimeout(fitScreen, 250);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      // The machine stops where it is, and so does the tape: nothing runs while
+      // the page is away. The tape is left inserted and playing, since stopping
+      // it would end a load that is in progress.
+      if (!paused) {
+        pausedByHide = true;
+        setPaused(true);
+      }
+    } else if (pausedByHide) {
+      // Coming back is what starts it again: a machine left waiting for a
+      // RESUME tap reads as one that has frozen after a while away.
+      pausedByHide = false;
+      setPaused(false);
+    }
+  });
+
+  document.addEventListener('pointerdown', () => { ensureAudio(); }, { passive: true });
+
+  // A release is caught wherever the finger is when it happens, so no control is
+  // left holding a pointer the browser has already let go of.
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    window.addEventListener(type, releasePointer, true);
+  }
+
+  // Text in the library's search box can be selected and pasted like in any
+  // other field: only the emulator's own surface swallows these.
+  const block = (e) => {
+    if (isTypingTarget(e.target)) return;
+    e.preventDefault();
+  };
+
+  for (const type of ['contextmenu', 'selectstart', 'dragstart', 'copy', 'cut', 'paste', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
+    document.addEventListener(type, block, { passive: false });
+  }
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd < 320) e.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+}
+
+// ----------------------------------------------------------------------- init
+async function init() {
+  setupCanvas();
+  buildKeyboard();
+  setupJoystick();
+  bindUI();
+  fitScreen();
+
+  try {
+    await store.openDB();
+    const saved = await store.kvGet('settings');
+    if (saved) Object.assign(settings, saved);
+    rom48 = (await store.kvGet('rom48')) || null;
+    rom128 = (await store.kvGet('rom128')) || null;
+    // The 128 editor ROM is the menu ROM: it has no BASIC, so a 48K machine
+    // stops at its © line and never comes up at the BASIC prompt. Keep the file,
+    // but run the built-in boot ROM until 48 BASIC is imported.
+    if (rom48 && romKind(rom48) === '128') {
+      rom48Bad = true;
+      rom48 = null;
+    }
+    if (rom128 && romKind(rom128) === '48') {
+      rom128Bad = true;
+      rom128 = null;
+    }
+    const tape = await store.kvGet('tape');
+    if (tape && tape.bytes) {
+      try {
+        if (/\.tzx$/i.test(tape.name)) machine.tape.loadTZX(new Uint8Array(tape.bytes), tape.name);
+        else machine.tape.loadTAP(new Uint8Array(tape.bytes), tape.name);
+        currentGame = String(tape.name).replace(/\.[^.]+$/, '');
+      } catch (err) { machine.tape.reset(); }
+    }
+  } catch (err) {
+    // IndexedDB is unavailable: the emulator still works for this session.
+  }
+
+  $('volume').value = String(Math.round(settings.volume * 100));
+  $('scanlines-toggle').checked = !!settings.scanlines;
+  $('crop-toggle').checked = !!settings.crop;
+  $('wake-toggle').checked = !!settings.wake;
+  audio.setVolume(settings.volume);
+  setupCanvas();
+  fitScreen();
+  for (const btn of document.querySelectorAll('[data-joystick]')) {
+    btn.classList.toggle('active', btn.dataset.joystick === settings.joystick);
+  }
+  showPadShape();
+
+  updateRomUI();
+  updateTapeUI();
+
+  // The built-in boot ROM brings the machine up, so its screen shows at once.
+  bootMachine();
+
+  rafId = requestAnimationFrame(loop);
+  // The timer is only a stand-in for animation frames that iOS stops sending.
+  setInterval(watchFrame, 250);
+}
+
+init();

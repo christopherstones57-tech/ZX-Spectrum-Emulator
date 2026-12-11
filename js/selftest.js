@@ -1,0 +1,604 @@
+// Self tests for the Z80 core, the tape timeline, the AY chip and the machine.
+// Open selftest.html; the page reports PASS/FAIL for every check.
+
+import { Z80 } from './z80.js';
+import { Tape } from './tape.js';
+import { AY } from './ay.js';
+import { Machine } from './machine.js';
+import { loadSequence } from './keys.js';
+import { BOOT_ROM } from './bootrom.js';
+
+const results = [];
+
+function check(name, fn) {
+  try {
+    fn();
+    results.push({ name, pass: true });
+  } catch (err) {
+    results.push({ name, pass: false, detail: err && err.message ? err.message : String(err) });
+  }
+}
+
+function eq(actual, expected, what) {
+  if (actual !== expected) {
+    throw new Error((what || 'value') + ': expected ' + expected + ', got ' + actual);
+  }
+}
+
+// --- z80 harness --------------------------------------------------------
+function makeCPU() {
+  const mem = new Uint8Array(65536);
+  const ports = new Map();
+  const writes = [];
+  const bus = {
+    read: (a) => mem[a & 0xffff],
+    write: (a, v) => { mem[a & 0xffff] = v & 0xff; },
+    readPort: (p) => (ports.has(p & 0xffff) ? ports.get(p & 0xffff) : 0xff),
+    writePort: (p, v) => { writes.push([p & 0xffff, v & 0xff]); }
+  };
+  const cpu = new Z80(bus);
+  cpu.f = 0;
+  return { cpu, mem, ports, writes };
+}
+
+function run(cpu, mem, pc, bytes, steps) {
+  mem.set(bytes, pc);
+  cpu.pc = pc;
+  for (let i = 0; i < steps; i++) cpu.step();
+}
+
+// --- Z80 ---------------------------------------------------------------
+check('LD A,n / ADD A,n', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x12, 0xc6, 0x34], 2);
+  eq(cpu.a, 0x46, 'A');
+  eq(cpu.f, 0x00, 'F');
+  eq(cpu.ts, 14, 'cycles');
+});
+
+check('ADD A,n carries and sets Z, H and overflow', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x01, 0xc6, 0xff], 2);
+  eq(cpu.a, 0x00, 'A');
+  eq(cpu.f, 0x51, 'F');
+});
+
+check('SUB n sets S, C and N', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x10, 0xd6, 0x20], 2);
+  eq(cpu.a, 0xf0, 'A');
+  eq(cpu.f, 0xa3, 'F');
+});
+
+check('DAA after ADD fixes up BCD', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x15, 0xc6, 0x27, 0x27], 3);
+  eq(cpu.a, 0x42, 'A');
+  eq(cpu.f, 0x14, 'F');
+});
+
+check('INC B wraps to zero with H and Z', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.f = 0;
+  run(cpu, mem, 0x8000, [0x06, 0xff, 0x04], 2);
+  eq(cpu.b, 0x00, 'B');
+  eq(cpu.f, 0x50, 'F');
+});
+
+check('DEC B borrows from zero', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x06, 0x00, 0x05], 2);
+  eq(cpu.b, 0xff, 'B');
+  eq(cpu.f, 0xba, 'F');
+});
+
+check('LD (nn),HL then LD BC,(nn)', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [
+    0x21, 0x34, 0x12,
+    0x22, 0x00, 0x90,
+    0xed, 0x4b, 0x00, 0x90
+  ], 3);
+  eq(mem[0x9000], 0x34, 'low byte');
+  eq(mem[0x9001], 0x12, 'high byte');
+  eq(cpu.bc(), 0x1234, 'BC');
+});
+
+check('CB RLC A', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x81, 0xcb, 0x07], 2);
+  eq(cpu.a, 0x03, 'A');
+  eq(cpu.f, 0x05, 'F');
+});
+
+check('CB RR A with carry in', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x01, 0x37, 0xcb, 0x1f], 3);
+  eq(cpu.a, 0x80, 'A');
+  eq(cpu.f & 0x01, 0x01, 'carry');
+});
+
+check('CB SRL A', () => {
+  const { cpu, mem } = makeCPU();
+  run(cpu, mem, 0x8000, [0x3e, 0x03, 0xcb, 0x3f], 2);
+  eq(cpu.a, 0x01, 'A');
+});
+
+check('LDIR copies three bytes', () => {
+  const { cpu, mem } = makeCPU();
+  mem[0x9000] = 0x11; mem[0x9001] = 0x22; mem[0x9002] = 0x33;
+  mem.set([0x21, 0x00, 0x90, 0x11, 0x00, 0xa0, 0x01, 0x03, 0x00, 0xed, 0xb0], 0x8000);
+  cpu.pc = 0x8000;
+  for (let i = 0; i < 6; i++) cpu.step();
+  eq(cpu.bc(), 0x0000, 'BC');
+  eq(mem[0xa000], 0x11, 'first byte');
+  eq(mem[0xa002], 0x33, 'third byte');
+});
+
+check('DJNZ loops until B is zero', () => {
+  const { cpu, mem } = makeCPU();
+  mem.set([0x06, 0x03, 0x10, 0xfe, 0x00], 0x8000);
+  cpu.pc = 0x8000;
+  for (let i = 0; i < 4; i++) cpu.step();
+  eq(cpu.b, 0x00, 'B');
+  eq(cpu.pc, 0x8004, 'PC');
+});
+
+check('CALL and RET keep the stack straight', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.sp = 0xff00;
+  mem.set([0xcd, 0x00, 0x90], 0x8000);
+  mem[0x9000] = 0xc9;
+  cpu.pc = 0x8000;
+  cpu.step();
+  eq(cpu.pc, 0x9000, 'PC after CALL');
+  eq(cpu.sp, 0xfeFE, 'SP after CALL');
+  cpu.step();
+  eq(cpu.pc, 0x8003, 'PC after RET');
+  eq(cpu.sp, 0xff00, 'SP after RET');
+});
+
+check('PUSH and POP AF', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.a = 0x12; cpu.f = 0x34; cpu.sp = 0xff00;
+  run(cpu, mem, 0x8000, [0xf5, 0x01, 0x00, 0x00, 0xf1], 3);
+  eq(cpu.a, 0x12, 'A');
+  eq(cpu.f, 0x34, 'F');
+  eq(cpu.sp, 0xff00, 'SP');
+});
+
+check('EX DE,HL and EXX swap registers', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.d = 0x12; cpu.e = 0x34; cpu.h = 0x56; cpu.l = 0x78;
+  run(cpu, mem, 0x8000, [0xeb], 1);
+  eq(cpu.de(), 0x5678, 'DE');
+  eq(cpu.hl(), 0x1234, 'HL');
+
+  cpu.b = 0x01; cpu.b_ = 0x02;
+  run(cpu, mem, 0x8000, [0xd9], 1);
+  eq(cpu.b, 0x02, 'B after EXX');
+  eq(cpu.b_, 0x01, "B' after EXX");
+});
+
+check('LD (IX+d),n and LD A,(IX+d)', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.ix = 0x9000;
+  run(cpu, mem, 0x8000, [0xdd, 0x36, 0x05, 0xab], 1);
+  eq(mem[0x9005], 0xab, 'memory');
+  run(cpu, mem, 0x8000, [0xdd, 0x7e, 0x05], 1);
+  eq(cpu.a, 0xab, 'A');
+});
+
+// With a DD prefix, H and L only become IXH and IXL when the instruction does
+// not go through (IX+d): LD L,(IX+d) must leave IX as it was.
+check('LD L,(IX+d) and LD (IX+d),H keep IX', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.ix = 0x9000;
+  cpu.h = 0x11;
+  mem[0x9003] = 0x8b;
+  run(cpu, mem, 0x8000, [0xdd, 0x6e, 0x03], 1);
+  eq(cpu.l, 0x8b, 'L');
+  eq(cpu.h, 0x11, 'H is untouched');
+  eq(cpu.ix, 0x9000, 'IX after LD L,(IX+d)');
+
+  mem[0x9004] = 0x40;
+  run(cpu, mem, 0x8000, [0xdd, 0x66, 0x04], 1);
+  eq(cpu.h, 0x40, 'H');
+  eq(cpu.ix, 0x9000, 'IX after LD H,(IX+d)');
+
+  run(cpu, mem, 0x8000, [0xdd, 0x74, 0x06], 1);
+  eq(mem[0x9006], 0x40, 'memory written from H');
+  eq(cpu.ix, 0x9000, 'IX after LD (IX+d),H');
+});
+
+check('ADD IX,BC', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.ix = 0x1000; cpu.b = 0x02; cpu.c = 0x00; cpu.f = 0;
+  run(cpu, mem, 0x8000, [0xdd, 0x09], 1);
+  eq(cpu.ix, 0x1200, 'IX');
+});
+
+check('DD CB BIT 0,(IX+d)', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.ix = 0x9000;
+  mem[0x9005] = 0xab;
+  cpu.f = 0;
+  run(cpu, mem, 0x8000, [0xdd, 0xcb, 0x05, 0x46], 1);
+  eq(cpu.f, 0x10, 'F');
+});
+
+check('DD CB RLC (IX+d) writes memory', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.ix = 0x9000;
+  mem[0x9005] = 0x81;
+  run(cpu, mem, 0x8000, [0xdd, 0xcb, 0x05, 0x06], 1);
+  eq(mem[0x9005], 0x03, 'memory');
+});
+
+check('IN A,(n) reads the port', () => {
+  const { cpu, mem, ports } = makeCPU();
+  cpu.a = 0x12;
+  ports.set(0x12fe, 0x5a);
+  run(cpu, mem, 0x8000, [0xdb, 0xfe], 1);
+  eq(cpu.a, 0x5a, 'A');
+});
+
+check('OUT (n),A writes the port', () => {
+  const { cpu, mem, writes } = makeCPU();
+  cpu.a = 0x12;
+  run(cpu, mem, 0x8000, [0xd3, 0xfe], 1);
+  eq(writes.length, 1, 'writes');
+  eq(writes[0][0], 0x12fe, 'port');
+  eq(writes[0][1], 0x12, 'value');
+});
+
+check('NEG A', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.a = 0x01;
+  run(cpu, mem, 0x8000, [0xed, 0x44], 1);
+  eq(cpu.a, 0xff, 'A');
+  eq(cpu.f, 0xbb, 'F');
+});
+
+check('LD A,I copies I and sets parity from IFF2', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.i = 0x40;
+  cpu.iff2 = 1;
+  run(cpu, mem, 0x8000, [0xed, 0x57], 1);
+  eq(cpu.a, 0x40, 'A');
+  eq((cpu.f & 0x04) !== 0, true, 'parity');
+});
+
+check('IM 1 interrupt pushes PC and jumps to 0x38', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.sp = 0xff00;
+  cpu.pc = 0x8123;
+  cpu.iff1 = 1; cpu.iff2 = 1; cpu.im = 1;
+  cpu.intRequested = true;
+  cpu.step();
+  eq(cpu.pc, 0x0038, 'PC');
+  eq(cpu.sp, 0xfefe, 'SP');
+  eq(mem[0xfefe], 0x23, 'low PC');
+  eq(mem[0xfeff], 0x81, 'high PC');
+  eq(cpu.iff1, 0, 'IFF1');
+});
+
+check('IM 2 interrupt reads the vector from I', () => {
+  const { cpu, mem } = makeCPU();
+  cpu.sp = 0xff00;
+  cpu.pc = 0x8123;
+  cpu.i = 0x40;
+  mem[0x40ff] = 0x00;
+  mem[0x4100] = 0x90;
+  cpu.iff1 = 1; cpu.iff2 = 1; cpu.im = 2;
+  cpu.intRequested = true;
+  cpu.step();
+  eq(cpu.pc, 0x9000, 'PC');
+  eq(cpu.sp, 0xfefe, 'SP');
+});
+
+check('DI then EI delays interrupt acceptance by one instruction', () => {
+  const { cpu, mem } = makeCPU();
+  mem.set([0xfb, 0x00], 0x8000); // EI, NOP
+  cpu.pc = 0x8000;
+  cpu.iff1 = 0;
+  cpu.step(); // EI
+  eq(cpu.iff1, 1, 'IFF1 after EI');
+  cpu.intRequested = true;
+  cpu.step(); // the NOP runs first
+  eq(cpu.pc, 0x8002, 'PC at the NOP');
+  cpu.step(); // now the interrupt is taken
+  eq(cpu.pc, 0x0038, 'PC in the interrupt routine');
+});
+
+check('HALT stops until an interrupt arrives', () => {
+  const { cpu, mem } = makeCPU();
+  mem[0x8000] = 0x76;
+  cpu.pc = 0x8000;
+  cpu.iff1 = 1; cpu.im = 1; cpu.sp = 0xff00;
+  cpu.step();
+  eq(cpu.halted, true, 'halted');
+  const before = cpu.ts;
+  cpu.step();
+  eq(cpu.ts - before, 4, 'halt cycles');
+  cpu.intRequested = true;
+  cpu.step();
+  eq(cpu.halted, false, 'halted after interrupt');
+  eq(cpu.pc, 0x0038, 'PC');
+});
+
+// --- tape ----------------------------------------------------------------
+check('TAP parsing builds pilot, sync and data pulses', () => {
+  const tape = new Tape();
+  // One block: length 4, flag 0x00, three data bytes.
+  const tap = new Uint8Array([0x04, 0x00, 0x00, 0xaa, 0x55, 0xff]);
+  tape.loadTAP(tap, 'test.tap');
+  if (!tape.inserted) throw new Error('tape not inserted');
+  eq(tape.durations.length, 8063 + 2 + 4 * 8 * 2 + 1, 'segments');
+  eq(tape.levels[0], 1, 'first level');
+  eq(tape.durations[0], 2168, 'pilot pulse');
+  eq(tape.durations[8063], 667, 'sync 1');
+  eq(tape.durations[8064], 735, 'sync 2');
+  eq(tape.progress(), 0, 'progress');
+});
+
+check('Tape EAR level follows its timeline', () => {
+  const tape = new Tape();
+  tape.loadTAP(new Uint8Array([0x04, 0x00, 0x00, 0xaa, 0x55, 0xff]), 'test.tap');
+  tape.play(0);
+  eq(tape.update(1000), 1, 'inside the first pilot pulse');
+  eq(tape.update(3000), 0, 'inside the second pilot pulse');
+  eq(tape.playing, true, 'playing');
+});
+
+check('Tape rewinds and replays', () => {
+  const tape = new Tape();
+  tape.loadTAP(new Uint8Array([0x04, 0x00, 0x00, 0xaa, 0x55, 0xff]), 'test.tap');
+  tape.play(0);
+  tape.update(5000000);
+  tape.rewind();
+  eq(tape.pos, -1, 'position');
+  eq(tape.playing, false, 'playing');
+  tape.play(100);
+  eq(tape.level, 1, 'level');
+  eq(tape.nextEdge, 100 + 2168, 'next edge');
+});
+
+// --- AY ------------------------------------------------------------------
+check('AY chip steps its tone counters', () => {
+  const ay = new AY();
+  ay.write(false, 0);   // select register 0
+  ay.write(true, 5);    // tone period low = 5
+  ay.write(false, 7);
+  ay.write(true, 0x38); // tone on, noise off
+  ay.write(false, 8);
+  ay.write(true, 15);   // channel A volume
+  const seen = new Set();
+  for (let i = 0; i < 20; i++) {
+    const out = ay.step(20);
+    if (out < -1 || out > 1) throw new Error('output out of range: ' + out);
+    seen.add(out.toFixed(3));
+  }
+  if (seen.size < 2) throw new Error('the tone did not change the output');
+});
+
+check('AY register writes and reads back', () => {
+  const ay = new AY();
+  ay.write(false, 9);
+  ay.write(true, 0x0f);
+  eq(ay.read(false), 0x0f, 'value through the select port');
+  eq(ay.read(true), 0x0f, 'value through the data port');
+  eq(ay.regs[9], 0x0f, 'register 9');
+  ay.write(false, 10);
+  ay.write(true, 0x1f);
+  eq(ay.read(true), 0x1f, 'register 10');
+  eq(ay.regs[9], 0x0f, 'register 9 is unchanged');
+});
+
+// --- machine --------------------------------------------------------------
+check('Machine boots, runs a frame and renders', () => {
+  const m = new Machine();
+  m.is128 = false;
+  m.updatePages();
+  m.runFrame();
+  if (m.z80.ts < 69000) throw new Error('the frame did not run 69888 T-states: ' + m.z80.ts);
+  const pixels = new Uint32Array(448 * 312);
+  m.render(pixels, false);
+  if (pixels[0] === undefined) throw new Error('no pixels rendered');
+});
+
+check('ULA border writes are remembered for the frame', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.frameStartTs = m.z80.ts;
+  m.bCount = 0;
+  m.writePort(0x00fe, 0x02);
+  eq(m.border, 2, 'border');
+  eq(m.bCount, 1, 'events');
+  eq(m.bCols[0], 2, 'recorded colour');
+});
+
+check('ULA beeper follows bit 4 of port 0xFE', () => {
+  const m = new Machine();
+  m.writePort(0x00fe, 0x10);
+  eq(m.beeper, 1, 'beeper on');
+  m.writePort(0x00fe, 0x00);
+  eq(m.beeper, 0, 'beeper off');
+});
+
+check('CPU writes the border through port 0xFE', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.ram.set([
+    0x3e, 0x02,     // LD A,2
+    0xd3, 0xfe,      // OUT (0xFE),A
+    0x3e, 0x05,     // LD A,5
+    0xd3, 0xfe,      // OUT (0xFE),A
+    0x18, 0xf8      // JR back to LD A,5
+  ], 0x4000);
+  m.z80.pc = 0x8000;
+  m.z80.sp = 0xff00;
+  for (let i = 0; i < 8; i++) m.z80.step();
+  eq(m.border, 5, 'border');
+  if (m.bCount < 2) throw new Error('border changes were not recorded');
+});
+
+check('CPU reads the keyboard through port 0xFE', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.ram.set([
+    0xed, 0x78,          // IN A,(C)
+    0x32, 0x00, 0x90,   // LD (0x9000),A
+    0x76                 // HALT
+  ], 0x4000);
+  m.z80.b = 0xbf;
+  m.z80.c = 0xfe;
+  m.z80.pc = 0x8000;
+  m.z80.sp = 0xff00;
+  m.keys[6] = 0x01; // ENTER held
+  m.z80.step();
+  m.z80.step();
+  eq(m.read(0x9000) & 0x01, 0x00, 'ENTER reads as pressed');
+  eq(m.read(0x9000) & 0x08, 0x08, 'J reads as released');
+});
+
+check('Paper renders ink and paper colours', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.ramPages[0][0] = 0xff;        // first eight pixels are ink
+  m.ramPages[0][0x1800] = 0x07;   // white ink, black paper, no bright
+  const pixels = new Uint32Array(448 * 312);
+  m.render(pixels, false);
+  eq(pixels[64 * 448 + 96], 0xffd7d7d7, 'ink pixel');
+  eq(pixels[2 * 448 + 2], 0xffd7d7d7, 'border pixel');
+});
+
+check('A boot ROM at 0x0000 runs and paints the screen', () => {
+  const m = new Machine();
+  const rom = new Uint8Array(16384);
+  rom.set([
+    0x21, 0x00, 0x40,   // LD HL,0x4000
+    0x36, 0xff,          // LD (HL),0xFF
+    0x21, 0x00, 0x58,   // LD HL,0x5800
+    0x36, 0x07,          // LD (HL),0x07
+    0x18, 0xfe           // JR to itself
+  ], 0);
+  m.setROMs(rom, null);
+  m.setMachine(48);
+  m.runFrame();
+  eq(m.z80.pc, 0x000a, 'the ROM spun on its loop');
+  const pixels = new Uint32Array(448 * 312);
+  m.render(pixels, false);
+  eq(pixels[64 * 448 + 96], 0xffd7d7d7, 'ink pixel from the ROM');
+});
+
+check('The built-in boot ROM boots and paints its screen', () => {
+  const m = new Machine();
+  m.setROMs(BOOT_ROM, BOOT_ROM);
+  m.setMachine(48);
+  for (let i = 0; i < 6; i++) m.runFrame();
+  const pixels = new Uint32Array(448 * 312);
+  m.render(pixels, false);
+  eq(pixels[0], 0xffd7d7d7, 'white border');
+  eq(pixels[64 * 448 + 96], 0xffd7d7d7, 'white paper');
+  // The first line of the boot text starts at row 4, column 11, and its 'Z' has
+  // its leftmost pixel set, which is black ink.
+  eq(pixels[96 * 448 + 184], 0xff000000, 'black ink of the title');
+});
+
+check('Keyboard rows are readable through port 0xFE', () => {
+  const m = new Machine();
+  // J is row 6, bit 3; reading with only row 6 selected returns bit 3 clear.
+  m.keys[6] = 1 << 3;
+  const v = m.readPort(0xbffe);
+  eq((v & 0x08) === 0, true, 'J pressed');
+  eq((v & 0x01) === 0, false, 'ENTER not pressed');
+});
+
+// The keys that ask for a load come from the editor, not from the machine: a 128
+// in 48 BASIC types 48 BASIC's own keywords, since J is LOAD there, and only the
+// 128's editor takes the letters, since it inserts them as they are typed.
+check('The load keys follow the editor that is running', () => {
+  const seq = (steps) => steps.map((keys) => keys.join('+')).join(' ');
+  eq(seq(loadSequence(false, false)), 'j sym+p sym+p enter', '48 BASIC');
+  eq(seq(loadSequence(true, false)), 'l o a d space sym+p sym+p enter', '128 editor');
+  eq(seq(loadSequence(true, true)), 'enter', '128 menu');
+});
+
+check('128K paging moves RAM banks through port 0x7FFD', () => {
+  const m = new Machine();
+  m.is128 = true;
+  m.updatePages();
+  m.ramPages[1][0] = 0x5a;
+  m.writePort(0x7ffd, 0x01);
+  eq(m.read(0xc000), 0x5a, 'paged bank at 0xC000');
+  eq(m.pages[1] === m.ramPages[5], true, 'page 5 at 0x4000');
+  m.writePort(0x7ffd, 0x21); // lock paging
+  m.writePort(0x7ffd, 0x00);
+  eq(m.ramBank, 1, 'paging is locked');
+});
+
+// A 128-only program is loaded through the 128 editor ROM's LD-BYTES, which sits
+// where 48 BASIC keeps it. Without recognising that loop the machine would crawl
+// through the load at 50 Hz and never start a tape that has run out.
+check('A 128 editor ROM load is recognised like 48 BASIC', () => {
+  const m = new Machine();
+  m.setROMs(null, new Uint8Array(16384));
+  m.setMachine(128);
+  m.tape.loadTAP(new Uint8Array([0x04, 0x00, 0x00, 0xaa, 0x55, 0xff]), 'test.tap');
+  m.tape.play(0);
+  m.z80.pc = 0x0558; // inside the editor ROM's LD-BYTES
+  m.startTapeIfWanted();
+  eq(m.loading, true, 'the load is raced');
+  m.z80.pc = 0x4000; // the game's own code, which is left alone
+  m.startTapeIfWanted();
+  eq(m.loading, false, 'a game is not a load');
+});
+
+check('Save state round trips through JSON', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.writePort(0x00fe, 0x05);
+  m.z80.a = 0x42;
+  m.z80.pc = 0x8123;
+  m.z80.ts = 123456;
+  m.ramPages[0][0x1234] = 0x99;
+  const json = JSON.stringify(m.saveState());
+  const m2 = new Machine();
+  m2.loadState(JSON.parse(json));
+  eq(m2.z80.a, 0x42, 'A');
+  eq(m2.z80.pc, 0x8123, 'PC');
+  eq(m2.z80.ts, 123456, 'T-states');
+  eq(m2.ramPages[0][0x1234], 0x99, 'RAM');
+  eq(m2.border, 5, 'border');
+});
+
+// --- report ---------------------------------------------------------------
+function report() {
+  const passed = results.filter((r) => r.pass).length;
+  const total = results.length;
+  const lines = [];
+  lines.push('ZX Spectrum emulator self test');
+  lines.push(passed + ' of ' + total + ' checks passed');
+  lines.push('');
+  for (const r of results) {
+    lines.push((r.pass ? 'PASS  ' : 'FAIL  ') + r.name + (r.pass ? '' : '  — ' + r.detail));
+  }
+  const text = lines.join('\n');
+  const pre = document.getElementById('out');
+  pre.textContent = text;
+  pre.className = passed === total ? 'ok' : 'bad';
+  window.__selftest = { passed, total, results };
+  return text;
+}
+
+// Run everything after the page has loaded so the failure text is visible.
+setTimeout(() => {
+  try {
+    report();
+  } catch (err) {
+    const pre = document.getElementById('out');
+    pre.textContent = 'The self test did not run: ' + (err && err.message ? err.message : err);
+    pre.className = 'bad';
+  }
+}, 0);

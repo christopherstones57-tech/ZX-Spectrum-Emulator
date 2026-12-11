@@ -1,0 +1,907 @@
+/* ZX Spectrum emulator — dark, hardware-ish UI */
+
+:root {
+  --bg: #08080c;
+  --panel: #14141d;
+  --panel-2: #1b1b26;
+  --line: #262636;
+  --text: #ececf4;
+  --dim: #9a9ab0;
+  --red: #e0231a;
+  --amber: #d9a300;
+  --green: #26c281;
+}
+
+/* Nothing on this screen is text to be selected, copied, looked up or dragged,
+   and a finger held on a button must not bring the magnifier up over it. This
+   covers every element, since a control added later is not always obvious. */
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* The one field that is meant to be typed in still selects, copies and pastes
+   its own text. */
+input[type="search"], input[type="text"], textarea {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+button, select, input, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* A control takes the whole gesture for itself: no scroll, no zoom, no loupe. */
+button { touch-action: none; }
+
+button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.hidden { display: none !important; }
+.spacer { flex: 1 1 auto; }
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+}
+
+/* ---------------------------------------------------------------- top bar */
+#topbar {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 10px;
+  background: linear-gradient(#15151f, #0c0c12);
+  border-bottom: 1px solid var(--line);
+}
+
+#topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg,
+    #d70000 0 14.2%, #d7d700 14.2% 28.5%, #00d700 28.5% 42.8%,
+    #00d7d7 42.8% 57.1%, #0000d7 57.1% 71.4%, #d700d7 71.4% 85.7%,
+    #d7d7d7 85.7% 100%);
+  opacity: 0.85;
+}
+
+.chip {
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.chip:active { background: #2b2b3c; }
+.chip.accent { background: #2a1620; border-color: #57303c; color: #ffb3b8; }
+
+.chip.model {
+  color: #0a0a0f;
+  background: linear-gradient(#f2d64b, #d9a300);
+  border-color: #b8860b;
+}
+
+.chip.tape {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  color: #ffd9d9;
+  background: #2a1414;
+  border-color: #573030;
+}
+
+.tape-label { font-size: 11px; letter-spacing: 0.08em; }
+
+.tape-bar {
+  display: block;
+  width: 46px;
+  height: 5px;
+  border-radius: 3px;
+  background: #402020;
+  overflow: hidden;
+}
+
+.tape-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff6a5e, #ffd0a0);
+  transition: width 0.2s linear;
+}
+
+/* ----------------------------------------------------------------- stage */
+#stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  /* A zoomed picture is larger than the stage, so what hangs over its edge is
+     cut off here rather than drawn across the bars. */
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 50% 0%, #10101a 0%, #08080c 60%);
+}
+
+/* Zooming the picture, and dragging it while it is zoomed in. */
+#zoom-btns {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zoom-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(20, 20, 29, 0.72);
+  border: 1px solid var(--line);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  opacity: 0.6;
+}
+
+.zoom-btn:active {
+  opacity: 1;
+  background: rgba(43, 43, 60, 0.92);
+}
+
+/* The picture is dragged to follow the action, so it takes the gesture itself. */
+#stage.zoomed { touch-action: none; }
+
+#screen-frame {
+  position: relative;
+  display: block;
+  /* The stage centres the picture but must not squeeze it back down when it is
+     zoomed larger than the stage. */
+  flex: 0 0 auto;
+  background: #000;
+  /* The canvas is redrawn every frame: a rounded, clipping layer around it
+     makes WebKit mask the picture on every composite, so the corners belong
+     to the canvas itself. */
+  box-shadow: 0 0 0 1px #22222e, 0 10px 34px rgba(0, 0, 0, 0.65);
+}
+
+#screen {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  /* -webkit-optimize-contrast overrides pixelated in Safari and rescales the
+     picture with a contrast filter instead of nearest-neighbour. */
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  background: #000;
+  touch-action: none;
+  /* The picture gets a layer of its own: when it changes, WebKit then repaints
+     the canvas alone instead of the stage's gradient and the frame's shadow
+     around it, fifty times a second. */
+  will-change: transform;
+}
+
+#scanlines {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0,
+    rgba(0, 0, 0, 0) 1px,
+    rgba(0, 0, 0, 0.26) 1px,
+    rgba(0, 0, 0, 0.26) 2px
+  );
+}
+
+#banner {
+  flex: 0 0 auto;
+  margin: 6px 12px 0;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(14, 14, 22, 0.94);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--text);
+}
+
+/* -------------------------------------------------------------- controls */
+#controls {
+  flex: 0 0 auto;
+  padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(#0d0d14, #0a0a10);
+  border-top: 1px solid var(--line);
+}
+
+#pad-area {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+#joystick {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 40%, #23232f 0%, #15151d 62%, #0d0d13 100%);
+  border: 1px solid #2c2c3c;
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.7);
+  touch-action: none;
+}
+
+.joy-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed #34344a;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+#stick {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58px;
+  height: 58px;
+  margin: -29px 0 0 -29px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #f0685c 0%, #b8322a 55%, #6f1712 100%);
+  border: 1px solid #4a1410;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 2px 6px rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* The cross, for games where four fixed directions are easier than a stick. */
+#dpad { display: none; position: absolute; inset: 0; pointer-events: none; }
+
+#app.dpad #dpad { display: block; }
+#app.dpad #stick, #app.dpad .joy-ring { display: none; }
+
+#dpad::before, #dpad::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 6px;
+  background: #2a2a3a;
+}
+
+#dpad::before { width: 40px; height: 92%; margin: -46% 0 0 -20px; }
+#dpad::after { height: 40px; width: 92%; margin: -20px 0 0 -46%; }
+
+.dpad-dir {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 10px solid transparent;
+  opacity: 0.7;
+}
+
+.dpad-dir[data-dir="up"] {
+  top: 12px; left: 50%; margin-left: -10px;
+  border-top-width: 0; border-bottom-color: #b9bad2;
+}
+
+.dpad-dir[data-dir="down"] {
+  bottom: 12px; left: 50%; margin-left: -10px;
+  border-bottom-width: 0; border-top-color: #b9bad2;
+}
+
+.dpad-dir[data-dir="left"] {
+  left: 12px; top: 50%; margin-top: -10px;
+  border-left-width: 0; border-right-color: #b9bad2;
+}
+
+.dpad-dir[data-dir="right"] {
+  right: 12px; top: 50%; margin-top: -10px;
+  border-right-width: 0; border-left-color: #b9bad2;
+}
+
+.dpad-dir.on { opacity: 1; }
+.dpad-dir[data-dir="up"].on { border-bottom-color: #f2d64b; }
+.dpad-dir[data-dir="down"].on { border-top-color: #f2d64b; }
+.dpad-dir[data-dir="left"].on { border-right-color: #f2d64b; }
+.dpad-dir[data-dir="right"].on { border-left-color: #f2d64b; }
+
+#pad-buttons {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.fire {
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fff2f0;
+  background: radial-gradient(circle at 40% 32%, #f4685a 0%, #c4362c 55%, #7d1a13 100%);
+  border: 1px solid #521511;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55), inset 0 2px 8px rgba(255, 255, 255, 0.2);
+}
+
+.fire:active { transform: translateY(1px); filter: brightness(1.15); }
+
+.round {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  background: radial-gradient(circle at 40% 32%, #2a2a3a 0%, #191922 70%);
+  border: 1px solid #33334a;
+}
+
+.round:active { background: radial-gradient(circle at 40% 32%, #3a3a52 0%, #22222e 70%); }
+
+/* ----------------------------------------------------- virtual keyboard */
+/* The keys are part of the column: under the picture and over the joystick, so
+   the picture keeps its height and the keys are always within reach. */
+#keyboard {
+  flex: 0 0 auto;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: rgba(12, 12, 20, 0.97);
+  border-top: 1px solid #2c2c3e;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.55);
+}
+
+#kb-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+#kb-tools .chip { padding: 6px 9px; font-size: 11px; }
+
+.kb-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 0;
+  border-radius: 7px;
+  background: linear-gradient(#23232f, #17171f);
+  border: 1px solid #313148;
+  box-shadow: 0 2px 0 #0a0a10;
+  font-size: 13px;
+  font-weight: 700;
+  color: #edeef8;
+  overflow: hidden;
+}
+
+.key:active, .key.on {
+  background: linear-gradient(#3f8f6a, #27654a);
+  border-color: #55b98a;
+  color: #eafff4;
+  transform: translateY(1px);
+}
+
+.key.mod { background: linear-gradient(#3a2a1a, #241a11); border-color: #5a422a; font-size: 10px; }
+.key.mod.on { background: linear-gradient(#8d6a2a, #5c4418); border-color: #c79a45; }
+
+.key .sym {
+  font-size: 9px;
+  font-weight: 600;
+  color: #8f90a8;
+  line-height: 1;
+}
+
+.key:active .sym, .key.on .sym { color: #cfe9dc; }
+
+/* With the Spectrum keyboard open the picture, the joystick, the fire button and
+   the keys all share the height, so the controls and the keys get tighter. */
+body.kb-open #controls { padding: 6px 12px; }
+
+body.kb-open #joystick { width: 104px; height: 104px; }
+body.kb-open #stick { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+body.kb-open .fire { width: 70px; height: 70px; font-size: 12px; }
+body.kb-open .round { width: 62px; height: 62px; font-size: 9px; }
+
+body.kb-open .key { height: 34px; font-size: 12px; }
+body.kb-open .key .sym { font-size: 8px; }
+
+@media (orientation: landscape) and (max-height: 820px) {
+  /* The picture sits on the right and the controls on the left, where a hand
+     holding the device in landscape reaches them. */
+  #app {
+    display: grid;
+    /* Just the keyboard button and the stick stay in this column: FIRE crosses to
+       the other side of the picture. */
+    grid-template-columns: 140px 1fr;
+    grid-template-rows: 38px auto 1fr;
+    grid-template-areas:
+      "top top"
+      "banner banner"
+      "controls stage";
+  }
+
+  #topbar { grid-area: top; height: 38px; padding: 0 6px; gap: 6px; }
+
+  #banner { grid-area: banner; margin: 4px 8px 0; }
+
+  #stage { grid-area: stage; padding: 4px; }
+
+  #controls {
+    grid-area: controls;
+    display: flex;
+    align-items: center;
+    padding: 0 6px calc(6px + env(safe-area-inset-bottom)) 8px;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+    background: linear-gradient(270deg, #0e0e16, #0b0b11);
+  }
+
+  /* KEYBOARD at the top of the column, the stick down at the bottom, where the
+     left thumb rests on a device held in landscape. */
+  #pad-area {
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    height: 100%;
+    width: 100%;
+    gap: 6px;
+  }
+
+  #pad-buttons {
+    order: -1;
+    gap: 6px;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  #joystick { width: 104px; height: 104px; }
+  #stick { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+
+  /* FIRE crosses to the far side of the picture, under the right thumb. */
+  #app:not(.kb-open) #btn-fire {
+    position: fixed;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 30;
+    width: 78px;
+    height: 78px;
+    font-size: 12px;
+  }
+
+  .round { width: 60px; height: 60px; font-size: 9px; }
+
+  .chip { padding: 5px 8px; font-size: 11px; }
+  /* Held sideways the keys are a panel over the bottom of the app, which ends
+     above them: the grid has no row of its own for them. */
+  #keyboard {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    max-height: none;
+    overflow: visible;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+  .key { height: 31px; }
+  .key .main { font-size: 12px; }
+  .key .sym { font-size: 8px; }
+
+  #app.kb-open {
+    grid-template-columns: 1fr;
+    grid-template-rows: 38px auto 1fr auto;
+    grid-template-areas:
+      "top"
+      "banner"
+      "stage"
+      "controls";
+  }
+
+  /* Landscape with the keyboard open: the controls become one short bar, with
+     the stick and the buttons level again. */
+  #app.kb-open #controls {
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    padding: 4px 8px;
+  }
+
+  #app.kb-open #pad-area {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    gap: 12px;
+  }
+
+  #app.kb-open #pad-buttons {
+    order: 0;
+    align-self: center;
+    flex-direction: row;
+    gap: 12px;
+  }
+
+  #app.kb-open #joystick { width: 84px; height: 84px; }
+  #app.kb-open #stick { width: 38px; height: 38px; margin: -19px 0 0 -19px; }
+  #app.kb-open .fire { width: 56px; height: 56px; font-size: 10px; }
+  #app.kb-open .round { width: 52px; height: 52px; font-size: 8px; }
+  #app.kb-open .key { height: 31px; font-size: 12px; }
+}
+
+/* ---------------------------------------------------------------- drawer */
+#drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  /* A blurred overlay has to be blurred again for every frame the machine draws
+     behind it, which costs a phone most of its time: plain black does the same
+     job for nothing. */
+  background: rgba(0, 0, 0, 0.62);
+}
+
+#drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  width: min(420px, 92vw);
+  padding: calc(12px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: linear-gradient(#14141d, #0d0d14);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.7);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.drawer-head h1 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f3e6a8;
+}
+
+.panel {
+  margin: 14px 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.panel h2 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.seg {
+  display: flex;
+  gap: 6px;
+}
+
+.seg button {
+  flex: 1 1 0;
+  padding: 9px 6px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.seg button.active {
+  background: linear-gradient(#f2d64b, #d9a300);
+  border-color: #b8860b;
+  color: #101014;
+}
+
+.rom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.rom-name { flex: 0 0 88px; font-size: 12px; }
+.rom-status { flex: 1 1 auto; font-size: 11px; color: var(--dim); }
+.rom-status.ok { color: #7fe0b4; }
+
+.wide-btn {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: linear-gradient(#22222e, #17171f);
+  border: 1px solid #313148;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.wide-btn:active { background: #2b2b3c; }
+
+.row-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.row-btns .chip { flex: 1 1 auto; text-align: center; }
+
+.tape-info {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #10101a;
+  border: 1px solid #23232f;
+  font-size: 11.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.state-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.state-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #10101a;
+  border: 1px solid #23232f;
+}
+
+.state-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state-item .chip { padding: 5px 8px; font-size: 10.5px; }
+
+.slider-row, .switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+
+.slider-row input[type="range"] {
+  flex: 0 0 150px;
+  accent-color: var(--amber);
+}
+
+.switch-row input[type="checkbox"] {
+  width: 42px;
+  height: 25px;
+  accent-color: var(--green);
+}
+
+.footnote {
+  margin: 18px 2px 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #6c6c84;
+}
+
+/* --------------------------------------------------------------- overlay */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 6, 10, 0.92);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.card {
+  width: min(420px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: 16px;
+  background: linear-gradient(#171722, #101018);
+  border: 1px solid #2c2c3e;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+}
+
+.card h1 {
+  margin: 0 0 10px;
+  font-size: 21px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f3e6a8;
+}
+
+.card .lead {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c8c8dc;
+}
+
+.card .small {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+
+.card-actions { display: flex; flex-direction: column; gap: 8px; }
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 80;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(16, 16, 24, 0.97);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+
+/* ------------------------------------------------------------- refinements */
+.key .main {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+}
+
+.key.mod .main { font-size: 10px; letter-spacing: 0.03em; }
+
+#drawer, .card { touch-action: pan-y; }
+
+#tape-chip.playing { border-color: #7a3a2a; }
+#tape-chip.playing .tape-label { color: #ffcf9a; }
+
+#btn-kb.active {
+  background: radial-gradient(circle at 40% 32%, #3f8f6a 0%, #27654a 70%);
+  border-color: #55b98a;
+  color: #eafff4;
+}
+
+#seg-joy button {
+  font-size: 10px;
+  padding: 9px 4px;
+  letter-spacing: 0.02em;
+}
+
+
+/* ---------------------------------------------------------- games library */
+.search-box {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #10101a;
+  border: 1px solid #23232f;
+  -webkit-appearance: none;
+  appearance: none;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.search-box::placeholder { color: #6c6c84; }
+
+.game-size {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}

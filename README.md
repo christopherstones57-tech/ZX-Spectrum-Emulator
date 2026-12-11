@@ -1,0 +1,140 @@
+# ZX Spectrum 48K / 128K
+
+A ZX Spectrum emulator that runs in the browser, on a phone or a tablet, in
+portrait or landscape.
+
+## Getting started
+
+The emulator brings its own boot ROM, written for it in `js/bootrom.js`, so it
+comes up on a white screen with writing as soon as it opens: no ROM image is
+needed for that. That ROM clears the screen, draws the boot screen and idles — it
+has no BASIC and loads no tapes.
+
+BASIC commands and cassette loading need a ROM with BASIC in it, which is not
+included. Import your own:
+
+1. **MENU → Boot ROMs → 48K ROM** and pick a 16 KB `48.rom`. A 48 BASIC of
+   your own works as well — a modified one, a translated one, or one whose
+   messages were taken out: it is typed at once it has booted, and whether it
+   took `LOAD ""` is read back off its edit line.
+2. For the 128, pick a 32 KB ROM (the file holds the 128 editor ROM and the 48
+   BASIC ROM) with **Import 128K ROM**. A single 16 KB 128 editor ROM also
+   works.
+3. Both images are kept in IndexedDB on this device, so they are only imported
+   once. **UNLOAD BOOT ROMS** in the same panel removes them again and puts the
+   emulator back to its built-in ROM, ready for a different set.
+
+## Loading a game the way it loaded in 1982
+
+1. **MENU → Game → Load Tape or Snapshot** and pick a `.tap`, `.tzx`, `.sna`
+   or `.z80` file. A ROM with the loading routine and BASIC in it has to be
+   imported first: neither is in the built-in boot ROM.
+2. A tape is inserted, the machine resets, the ROM is told to load with typed
+   keys, and the tape starts: pilot tone, headers, checksums and the sound of the
+   tape all come from the real ROM's loading routine. While that routine is
+   running the machine goes as fast as the phone allows, so a load that took a
+   minute in 1982 takes a second or two, with the loading stripes on the screen.
+   A 48K game asks `LOAD ""` (the ROM's own command); on a 128 the startup
+   menu's Tape Loader is used. **RESET MACHINE** does the same with the tape
+   that is already in the machine: it resets, types the load and starts the
+   tape. A machine with no BASIC ROM is not typed at — the emulator says which
+   ROM to import instead of leaving the keys on its screen as other characters.
+3. On a 128, 48K games need 48 BASIC: pick it from the machine's menu with
+   the on-screen keyboard. The menu opens with its top bar, Tape Loader,
+   highlighted, so it is three cursor downs to 48 BASIC, then ENTER. AGD 4.x and
+   the other programs written for the 128 itself need 128 BASIC instead: the top
+   bar and its Tape Loader load them in 128 BASIC, and such a program cannot
+   load in 48 BASIC at all, since its parts live in the other RAM banks.
+4. When the game has loaded, **SAVE STATE** stores the whole machine — RAM, CPU,
+   ROMs, AY, tape position — so it can be resumed instantly from
+   **MENU → Save states**.
+5. A game that loads a later part from its tape (a multi-load) asks for it in the
+   middle of play: the ROM's loading routine is recognised — 48 BASIC's, and on a
+   128 the editor ROM's own — so the tape starts itself, and is rewound first
+   when it has run to its end, and such a load is quick on either machine. A
+   snapshot has no tape to give, so the emulator says on screen when a game is
+   waiting for one — load that game's `.tap` or `.tzx` from the library
+   instead.
+
+## A library of games
+
+**MENU → Games library** keeps a collection on this device, so it is imported
+once instead of picked out of the Files app every time.
+
+1. **IMPORT FOLDER** imports a whole folder in one go: every `.tap`, `.tzx`,
+   `.sna` and `.z80` in it and in its subfolders is stored, with the count and
+   the file being read shown above the list. Instructions, artwork and other
+   files beside the games are left out. On a phone or tablet the folder pick is
+   a multi-file pick, so its games are selected there instead.
+2. **IMPORT FILES** picks several games at once. Importing the same folder
+   again replaces its games by name and size instead of doubling them.
+3. **LOAD**, or a tap anywhere on a game's row, does what picking it in the
+   tape section does: a tape is inserted, the machine resets and the ROM loads it
+   straight away, a snapshot is loaded straight in. **DELETE** removes one game,
+   and the search box narrows a long list.
+4. **REMOVE ALL GAMES** empties the library — the whole folder was imported by
+   mistake, say. It is offered only once the library holds something, and it asks
+   for a second tap within a few seconds before anything is removed, since the
+   games are only on this device.
+
+The library is kept in IndexedDB on this device, beside the boot ROMs and the
+save states.
+
+## Controls
+
+- **Joystick** at the bottom of the left column in landscape, with **FIRE** across
+  the picture on the right and **KEYBOARD** at the top of that column: drag the
+  thumb for eight directions, **FIRE** for the fire button. Kempston (port 0x1F) and
+  the Sinclair/QAOP/Cursor keyboard layouts are selectable in the menu. Kempston
+  also holds the Spectrum's own cursor keys — CAPS SHIFT with 5, 6, 7 and 8 — and
+  0 while FIRE is down, so a game or an editor that reads only the keyboard, a
+  game maker's say, is driven by the stick too; held down, they take the cursor
+  on as a held key did.
+- **STICK or D-PAD** in **MENU → Joystick** changes the control itself: a stick
+  for fine control, or a cross of four fixed directions whose corners give the
+  diagonals, which suits games that only know four ways to go.
+- **KEYBOARD** shows the Spectrum keyboard under the picture, over the joystick
+  row, which stay usable: CAPS SHIFT and SYMBOL SHIFT latch, so pressing CAPS
+  SHIFT and then a key gives you the shifted symbol (or a keyword, in 48 BASIC).
+  **SHIFT LOCK** in the row above the keyboard holds CAPS SHIFT down until it is
+  tapped again, so a whole line comes out in shifted symbols; the chip reads
+  UNLOCK SHIFT while the lock is on. A tape with AGD in its name — a game maker's
+  own editor — puts the keys up by itself as it is loaded, since that screen is
+  typed at more than played.
+- **PAUSE** freezes the machine; **MENU** has the machine type, ROMs (import and
+  unload), tape controls, save states, joystick type, volume, scanlines and the
+  option to hide the border. Under the machine type it also shows the speed: at
+  50 Hz the emulator keeps up with the machine's own clock, and the percentage
+  is how much of the phone's time it takes.
+- **+ and −** at the top right of the picture zoom the action in and out: from
+  half the fitted size up to three times it. While it is zoomed in, drag the
+  picture itself to follow the action. Every game starts fitted again, so a picture
+  left zoomed never hides the next one.
+
+## What is emulated
+
+- **Z80 CPU**: the full instruction set, prefixed instructions (CB, ED, DD, FD,
+  DDCB), interrupts in IM 0, 1 and 2, HALT and the EI delay.
+- **ULA**: 448 × 312 raster from 224 T-states per line and 312 lines, screen and
+  border drawn from RAM with flashing, ink/paper/bright attributes, border
+  changes recorded per frame, 50 Hz frame interrupt, keyboard matrix on port 0xFE
+  and the EAR tape input on bit 6.
+- **Sound**: the 1-bit beeper sampled from port 0xFE bit 4, and the 128's
+  AY-3-8912 (three tone channels, noise, envelope) clocked at half the CPU.
+- **Machine**: 48K (16 KB ROM, 48 KB RAM) and 128K (two 16 KB ROMs, 128 KB RAM
+  in three paged slots, AY), paging through port 0x7FFD.
+- **Tape**: TAP and TZX (standard, turbo, pure tone/pure data, pulse sequences,
+  loops, pauses) turned into an EAR timeline in T states, so the ROM loads them
+  itself.
+- **Boot ROM**: two 16 KB ROMs of the emulator's own in `js/bootrom.js`, one for
+  each machine, which run whenever no Sinclair ROM has been imported. The 48K's
+  clears the screen to white paper, prints the boot text with its own 8 x 8 font
+  and blinks a cursor from the frame interrupt. The 128K's brings the machine up
+  on a 128's menu — the title bar, its five bars and the lines under them — and
+  reads the keys and the joystick: the cursor keys or the stick move the
+  highlight, ENTER picks a bar, and a picked bar says which Sinclair ROM to
+  import. Neither has BASIC, and neither loads a tape.
+- **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
+
+`selftest.html` runs 45 checks over the CPU, ULA, tape, AY, boot ROM and machine
+code, and reports pass or fail in the page.
