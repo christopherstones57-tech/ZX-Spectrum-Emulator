@@ -518,12 +518,12 @@ check('Keyboard rows are readable through port 0xFE', () => {
 
 // The keys that ask for a load come from the editor, not from the machine: a 128
 // in 48 BASIC types 48 BASIC's own keywords, since J is LOAD there, and only the
-// 128's editor takes the letters, since it inserts them as they are typed.
+// 128's editor takes the letters, since it inserts them as they are typed. The
+// ENTER that runs the command is typed by the caller, once it is on the edit line.
 check('The load keys follow the editor that is running', () => {
   const seq = (steps) => steps.map((keys) => keys.join('+')).join(' ');
-  eq(seq(loadSequence(false, false)), 'j sym+p sym+p enter', '48 BASIC');
-  eq(seq(loadSequence(true, false)), 'l o a d space sym+p sym+p enter', '128 editor');
-  eq(seq(loadSequence(true, true)), 'enter', '128 menu');
+  eq(seq(loadSequence(false)), 'j sym+p sym+p', '48 BASIC');
+  eq(seq(loadSequence(true)), 'l o a d space sym+p sym+p', '128 editor');
 });
 
 check('128K paging moves RAM banks through port 0x7FFD', () => {
@@ -623,6 +623,97 @@ check('A v2 .z80 snapshot loads its pages where they belong', () => {
   eq(m.read(0x8000), 0x11, 'the page at 0x8000');
   eq(m.read(0xc000), 0x22, 'the page at 0xC000');
   eq(m.z80.pc, 0x8000, 'PC');
+});
+
+// A game restored from a snapshot is paced by the frame interrupt like one that
+// was loaded from a tape: it sits in its HALT until the frame's interrupt comes,
+// so it moves on once a frame instead of as fast as the CPU can run, and the
+// stick it reads through port 0x1F is the one the joystick is holding.
+check('A .z80 snapshot game is paced by the frame interrupt', () => {
+  const header = new Uint8Array(32 + 23);
+  header[8] = 0xff; header[9] = 0xff;              // SP = 0xFFFF
+  header[10] = 0x90;                                 // I: the table is at 0x90FF
+  header[27] = 1; header[28] = 1;                    // interrupts on
+  header[29] = 2;                                    // IM 2
+  header[30] = 23;                                   // the extended header's length
+  header[32] = 0x00; header[33] = 0x80;              // PC = 0x8000
+  header[34] = 0;                                    // a 48K
+
+  const block = (num) => {
+    const b = new Uint8Array(3 + 16384);
+    b[0] = 0xff; b[1] = 0xff;                        // 16384 bytes, not compressed
+    b[2] = num;
+    return b;
+  };
+  const page4 = block(4);
+  const code = page4.subarray(3);                    // 0x8000: the game's own code
+  code.set([
+    0x00,                                            // NOP, so the first frame starts at DI
+    0xf3,                                            // DI
+    0x3e, 0x90,                                      // LD A,0x90
+    0xed, 0x47,                                      // LD I,A
+    0xed, 0x5e,                                      // IM 2
+    0xfb,                                            // EI
+    0x76,                                            // HALT
+    0xdb, 0x1f,                                      // IN A,(0x1F) — the joystick
+    0x32, 0x10, 0xa0,                                 // LD (0xA010),A
+    0x18, 0xf7                                       // JR back to the HALT
+  ], 0);
+  // The handler at 0x9000 counts the frames the game is given.
+  code.set([
+    0x2a, 0x00, 0xa0,                                 // LD HL,(0xA000)
+    0x23,                                             // INC HL
+    0x22, 0x00, 0xa0,                                 // LD (0xA000),HL
+    0xfb,                                             // EI
+    0xc9                                              // RET
+  ], 0x1000);
+  code[0x10ff] = 0x00;                                // the IM 2 vector, low byte
+  code[0x1100] = 0x90;                                // and high byte
+
+  const file = new Uint8Array(header.length + 3 * (3 + 16384));
+  file.set(header);
+  file.set(page4, header.length);
+  file.set(block(5), header.length + 3 + 16384);
+  file.set(block(8), header.length + 2 * (3 + 16384));
+
+  const m = new Machine();
+  m.setMachine(48);
+  loadZ80(m, file);
+  eq(m.z80.pc, 0x8000, 'PC');
+  eq(m.z80.im, 2, 'interrupt mode');
+  eq(m.z80.iff1, 1, 'interrupts on');
+  m.kempston = 1;                                     // the stick held right
+  for (let i = 0; i < 50; i++) m.runFrame();
+  eq(m.read(0xa000) | (m.read(0xa001) << 8), 50, 'the frames the game was given');
+  eq(m.read(0xa010), 1, 'the joystick the game read');
+});
+
+// The Kempston interface decodes A5 alone: the stick answers on 0x1F and on every
+// other port that leaves that bit low, 0xDF among them. A port it does not answer
+// on reads the floating bus, which is every direction and FIRE at once.
+check('The Kempston stick answers where A5 is low', () => {
+  const m = new Machine();
+  m.kempston = 0x01; // right
+  eq(m.readPort(0x001f), 0x01, 'port 0x1F');
+  eq(m.readPort(0x00df), 0x01, 'port 0xDF, which also leaves A5 low');
+  eq(m.readPort(0x007f), 0xff, 'a port the stick does not answer on');
+});
+
+// A snapshot holds no keyboard and no stick of its own: one left down while it
+// was picked must not be pressed into the game it restores, where it reads as a
+// held direction and the player walks off on his own.
+check('A .z80 load starts with nothing pressed', () => {
+  const file = new Uint8Array(30 + 49152);
+  file[6] = 0x34; file[7] = 0x12;                 // PC = 0x1234
+  file[8] = 0x00; file[9] = 0xff;                 // SP = 0xff00
+  file[27] = 1; file[28] = 1; file[29] = 1;
+  const m = new Machine();
+  m.setMachine(48);
+  m.keys[7] = 0x01;                                 // SPACE left down
+  m.kempston = 0x01;                                // the stick left right
+  loadZ80(m, file);
+  eq(m.keys[7], 0, 'the key is let go of');
+  eq(m.kempston, 0, 'the stick is let go of');
 });
 
 // --- report ---------------------------------------------------------------

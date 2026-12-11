@@ -220,6 +220,11 @@ export function loadZ80(machine, bytes) {
   z.intRequested = false;
   z.eiDelay = 0;
   z.halted = false;
+  // A snapshot holds no keyboard and no stick of its own: one left down while it
+  // was picked is the phone's, and pressed into the restored game it walks the
+  // player off on his own, with nothing pressed afterwards changing his mind.
+  machine.keys.fill(0);
+  machine.kempston = 0;
   machine.border = border;
   machine.bCount = 0;
   machine.recordBorder(border);

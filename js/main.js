@@ -633,6 +633,10 @@ async function playGame(name, bytes) {
 
 function afterSnapshot() {
   audio.flush();
+  // A snapshot carries no keyboard of its own: a key or a SHIFT lock left down
+  // while it was picked would be read as held by the game it starts.
+  kb.clear();
+  syncKeyVisuals();
   // A snapshot carries the machine it was made on: the machine type shown in the
   // menu is the one that is running, not the one picked before it.
   settings.model = machine.is128 ? 128 : 48;

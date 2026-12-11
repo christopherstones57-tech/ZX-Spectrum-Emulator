@@ -188,7 +188,12 @@ export class Machine {
       }
       return r & 0xff;
     }
-    if ((port & 0xff) === 0x1f) return this.kempston;
+    // The Kempston interface decodes A5 alone, so the stick answers on 0x1F and
+    // on every other port that leaves that bit low, 0xDF among them. A game that
+    // reads it there gets what the stick is doing; a port left to the floating
+    // bus reads 0xFF, which is right, left, up, down and FIRE held down at once —
+    // a player walking off on his own to a game that cannot be steered.
+    if ((port & 0x0020) === 0) return this.kempston;
     if (this.is128) {
       if ((port & 0xc002) === 0xc000) return this.ay.read(false);
       if ((port & 0xc002) === 0x8000) return this.ay.read(true);
