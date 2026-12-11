@@ -21,6 +21,22 @@ function rleDecompress(src, out) {
   return { consumed: i, written: o };
 }
 
+// Where the 16 KB page a .z80 block holds goes. A .z80 numbers the pages as the
+// machine that saved them did: a 48K saves its three as 8 (0x4000), 4 (0x8000)
+// and 5 (0xC000), and a 128K saves its banks as 3 to 10. A page that holds a
+// ROM — the 48K's own, an Interface 1's, a Multiface's — has no RAM to go to:
+// the machine keeps the ROM that was imported, since that is what a ROM is for.
+function z80Page(machine, page) {
+  if (machine.is128) {
+    if (page < 3 || page > 10) return null;
+    return machine.ramPages[page - 3];
+  }
+  if (page === 8) return machine.ramPages[0];
+  if (page === 4) return machine.ramPages[1];
+  if (page === 5) return machine.ramPages[2];
+  return null;
+}
+
 // Copy a 48K image into the machine's RAM at the usual 0x4000-0xFFFF map.
 function copy48(machine, mem, pagedBank) {
   if (machine.is128) {
@@ -122,8 +138,6 @@ export function loadZ80(machine, bytes) {
   z.a = h[0]; z.f = h[1];
   z.c = h[2]; z.b = h[3];
   z.l = h[4]; z.h = h[5];
-  let pc = le16(h, 6);
-  let sp = le16(h, 8);
   z.i = h[10];
   z.r = h[11];
   const flags1 = h[12];
@@ -141,27 +155,26 @@ export function loadZ80(machine, bytes) {
   const border = (flags1 >> 1) & 7;
   const compressed = (flags1 & 0x20) !== 0;
 
-  let dataPos = 30;
-  let is128 = false;
-  let pagedBank = 0;
+  let pc = le16(h, 6);
   let pagingByte = 0;
-  let hwMode = 0;
+  let is128 = false;
+  let dataPos = 30;
 
   if (pc === 0) {
-    // Extended header (v2 / v3).
+    // A program counter of zero says a v2 or v3 file follows: the two bytes
+    // after this header are the length of the extended one.
     if (bytes.length < 32) throw new Error('This .z80 file is truncated.');
     const extLen = le16(h, 30);
     if (bytes.length < 32 + extLen) throw new Error('This .z80 file is truncated.');
     pc = le16(h, 32);
-    hwMode = h[34];
-    is128 = hwMode !== 0;
+    const v3 = extLen > 23;
+    const hwMode = h[34];
+    // A v3 file calls mode 3 a 48K with a Disciple, where a v2 file's is the
+    // 128K; above it the 128K, +2, +3, Pentagon and Scorpion page their RAM,
+    // and the 48K modes have none. The Timex machines begin at 14.
+    is128 = hwMode >= (v3 ? 4 : 3) && hwMode < 14;
     pagingByte = h[35];
-    pagedBank = h[35] & 7;
     dataPos = 32 + extLen;
-  } else {
-    // A v1 file is always a 48K snapshot, which runs from the 48 BASIC ROM.
-    is128 = false;
-    pagingByte = 0x10;
   }
 
   if (is128 !== machine.is128) {
@@ -169,34 +182,41 @@ export function loadZ80(machine, bytes) {
     machine.updatePages();
   }
 
-  const mem = new Uint8Array(49152);
-  if (compressed) {
-    const res = rleDecompress(bytes.subarray(dataPos), mem);
-    if (res.written < 49152) throw new Error('The compressed .z80 memory block is incomplete.');
-    dataPos += res.consumed;
-  } else {
-    if (bytes.length < dataPos + 49152) throw new Error('This .z80 file is truncated.');
-    mem.set(bytes.subarray(dataPos, dataPos + 49152));
-    dataPos += 49152;
-  }
-
-  copy48(machine, mem, pagedBank);
-  machine.updatePages();
-  if (is128) machine.forcePage(pagingByte & 0x3f);
-
-  if (is128 && bytes.length >= dataPos + 5 * 16384) {
-    const leftover = (pagedBank === 0) ? 1 : (pagedBank === 1 ? 0 : 1);
-    const banks = [3, 4, 6, 7, leftover];
-    let pos = dataPos;
-    for (const bank of banks) {
-      if (pos + 16384 > bytes.length) break;
-      if (bank !== pagedBank) machine.ramPages[bank].set(bytes.subarray(pos, pos + 16384));
-      pos += 16384;
+  if (dataPos === 30) {
+    // A v1 file holds the 48K as one block, compressed or not.
+    const mem = new Uint8Array(49152);
+    if (compressed) {
+      const res = rleDecompress(bytes.subarray(dataPos), mem);
+      if (res.written < 49152) throw new Error('The compressed .z80 memory block is incomplete.');
+    } else {
+      if (bytes.length < dataPos + 49152) throw new Error('This .z80 file is truncated.');
+      mem.set(bytes.subarray(dataPos, dataPos + 49152));
     }
+    copy48(machine, mem, 0);
+    machine.updatePages();
+  } else {
+    // A v2 or v3 file holds its memory a 16 KB page at a time: each block is
+    // the length of its data, the page it is, and the data itself — a length
+    // of 0xFFFF saying 16384 bytes that are not compressed.
+    while (dataPos + 3 <= bytes.length) {
+      const len = le16(h, dataPos);
+      const page = h[dataPos + 2];
+      dataPos += 3;
+      const size = len === 0xffff ? 16384 : len;
+      if (dataPos + size > bytes.length) throw new Error('This .z80 file is truncated.');
+      const dest = z80Page(machine, page);
+      if (dest) {
+        if (len === 0xffff) dest.set(bytes.subarray(dataPos, dataPos + 16384));
+        else rleDecompress(bytes.subarray(dataPos, dataPos + size), dest);
+      }
+      dataPos += size;
+    }
+    machine.updatePages();
+    if (is128) machine.forcePage(pagingByte & 0x3f);
   }
 
   z.pc = pc & 0xffff;
-  z.sp = sp & 0xffff;
+  z.sp = le16(h, 8) & 0xffff;
   z.intRequested = false;
   z.eiDelay = 0;
   z.halted = false;

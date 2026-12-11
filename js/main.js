@@ -633,6 +633,9 @@ async function playGame(name, bytes) {
 
 function afterSnapshot() {
   audio.flush();
+  // A snapshot carries the machine it was made on: the machine type shown in the
+  // menu is the one that is running, not the one picked before it.
+  settings.model = machine.is128 ? 128 : 48;
   updateModelUI();
   updateTapeUI();
   present();

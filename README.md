@@ -136,5 +136,5 @@ save states.
   import. Neither has BASIC, and neither loads a tape.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 45 checks over the CPU, ULA, tape, AY, boot ROM and machine
-code, and reports pass or fail in the page.
+`selftest.html` runs 48 checks over the CPU, ULA, tape, AY, snapshots, boot
+ROM and machine code, and reports pass or fail in the page.

@@ -7,6 +7,7 @@ import { AY } from './ay.js';
 import { Machine } from './machine.js';
 import { loadSequence } from './keys.js';
 import { BOOT_ROM } from './bootrom.js';
+import { loadZ80 } from './snapshot.js';
 
 const results = [];
 
@@ -571,6 +572,57 @@ check('Save state round trips through JSON', () => {
   eq(m2.z80.ts, 123456, 'T-states');
   eq(m2.ramPages[0][0x1234], 0x99, 'RAM');
   eq(m2.border, 5, 'border');
+});
+
+// A v1 .z80 file holds the 48K as one block, and the PC is the one in its
+// header: it is not pushed on the stack, as it is in a .sna.
+check('A v1 .z80 snapshot starts at the PC in its header', () => {
+  const file = new Uint8Array(30 + 49152);
+  file[6] = 0x34; file[7] = 0x12;              // PC = 0x1234
+  file[8] = 0x00; file[9] = 0xff;              // SP = 0xff00
+  file[27] = 1; file[28] = 1; file[29] = 1;     // interrupts on, IM 1
+  file[30] = 0x76;                              // a HALT at 0x4000
+  const m = new Machine();
+  m.setMachine(48);
+  loadZ80(m, file);
+  eq(m.z80.pc, 0x1234, 'PC');
+  eq(m.z80.sp, 0xff00, 'SP');
+  eq(m.z80.iff1, 1, 'IFF1');
+  eq(m.z80.im, 1, 'interrupt mode');
+  eq(m.read(0x4000), 0x76, 'the memory at 0x4000');
+});
+
+// A v2 or v3 .z80 file holds its memory a 16 KB page at a time, each block
+// with the length of its data and the number of its page in front of it: page 8
+// is 0x4000-0x7FFF, page 4 is 0x8000-0xBFFF and page 5 is 0xC000-0xFFFF.
+check('A v2 .z80 snapshot loads its pages where they belong', () => {
+  const extLen = 23;
+  const header = new Uint8Array(32 + extLen);
+  header[30] = extLen;                            // the extended header's length
+  header[32] = 0x00; header[33] = 0x80;           // PC = 0x8000
+  header[34] = 0;                                  // a 48K
+  const pages = [];
+  const addPage = (num, value) => {
+    const block = new Uint8Array(3 + 16384);
+    block[0] = 0xff; block[1] = 0xff;                // 16384 bytes, not compressed
+    block[2] = num;
+    block.fill(value, 3);
+    pages.push(block);
+  };
+  addPage(4, 0x11);
+  addPage(5, 0x22);
+  addPage(8, 0x33);
+  const file = new Uint8Array(header.length + pages.length * (3 + 16384));
+  file.set(header);
+  let pos = header.length;
+  for (const block of pages) { file.set(block, pos); pos += block.length; }
+  const m = new Machine();
+  m.setMachine(48);
+  loadZ80(m, file);
+  eq(m.read(0x4000), 0x33, 'the page at 0x4000');
+  eq(m.read(0x8000), 0x11, 'the page at 0x8000');
+  eq(m.read(0xc000), 0x22, 'the page at 0xC000');
+  eq(m.z80.pc, 0x8000, 'PC');
 });
 
 // --- report ---------------------------------------------------------------
