@@ -533,7 +533,12 @@ check("The built-in boot ROM's interrupt counts frames and nothing else", () => 
   for (let i = 0; i < before.length; i++) {
     if (m.ram[i] !== before[i]) changed.push((0x4000 + i).toString(16));
   }
-  eq(changed.join(','), '5c78,5c79', 'nothing else of the machine is touched');
+  // The counter's low byte changes on every tick, and its high byte only when
+  // the count carries past 255, so both are allowed to be written and nothing
+  // else of the machine's memory is.
+  const counter = ['5c78', '5c79'];
+  const elsewhere = changed.filter((at) => counter.indexOf(at) < 0);
+  eq(elsewhere.join(','), '', 'nothing else of the machine is touched');
 });
 
 check('Keyboard rows are readable through port 0xFE', () => {
