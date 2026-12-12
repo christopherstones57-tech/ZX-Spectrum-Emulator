@@ -507,6 +507,35 @@ check('The built-in boot ROM boots and paints its screen', () => {
   eq(pixels[96 * 448 + 184], 0xff000000, 'black ink of the title');
 });
 
+// A game that runs with no Sinclair ROM in the machine is given this ROM's
+// interrupt handler for its every frame, so the handler does what the Sinclair
+// ROM's does and nothing more: it ticks the frame counter. Anything else of the
+// boot ROM's — the counter of its cursor's blink, and the cursor byte itself,
+// which is a byte of the picture — would be written into the game's memory and
+// its screen once a frame, and once every sixteen, so that is the idle loop's
+// work instead, and a game never has that loop running.
+check("The built-in boot ROM's interrupt counts frames and nothing else", () => {
+  const m = new Machine();
+  m.setROMs(BOOT_ROM, BOOT_ROM);
+  m.setMachine(48);
+  for (let i = 0; i < 6; i++) m.runFrame();       // the boot screen is up and idling
+  // A game of the test's own: EI, HALT and back, so the only code of the ROM's
+  // that runs is the handler.
+  m.ramPages[1].set([0xfb, 0x76, 0x18, 0xfd], 0);
+  m.z80.pc = 0x8000;
+  for (let i = 0; i < 4; i++) m.runFrame();       // what the handler pushes settles
+  const before = m.ram.slice();
+  const frames0 = m.read(0x5c78) | (m.read(0x5c79) << 8);
+  for (let i = 0; i < 20; i++) m.runFrame();
+  const frames1 = m.read(0x5c78) | (m.read(0x5c79) << 8);
+  eq((frames1 - frames0) & 0xffff, 20, 'the frames the game is given');
+  const changed = [];
+  for (let i = 0; i < before.length; i++) {
+    if (m.ram[i] !== before[i]) changed.push((0x4000 + i).toString(16));
+  }
+  eq(changed.join(','), '5c78,5c79', 'nothing else of the machine is touched');
+});
+
 check('Keyboard rows are readable through port 0xFE', () => {
   const m = new Machine();
   // J is row 6, bit 3; reading with only row 6 selected returns bit 3 clear.

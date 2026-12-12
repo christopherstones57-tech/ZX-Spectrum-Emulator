@@ -3,19 +3,22 @@
 // This is a small Z80 program, assembled here byte by byte, that the machine runs
 // when no Sinclair ROM has been imported: it turns the border white, clears the
 // screen to white paper with black ink, prints the boot text with its own 8 x 8
-// font, then idles while the 50 Hz interrupt counts the frames and blinks a
-// cursor. Its interrupt handler ticks the frame counter at 23672 as the Sinclair
-// ROM's does, so a 48K game that waits for a frame runs with no Sinclair ROM in
-// the machine. None of it comes from a Spectrum ROM — it is written for this
-// emulator, so the machine always boots to a screen instead of an empty one.
+// font, then idles while its own loop counts the frames and blinks a cursor. Its
+// interrupt handler ticks the frame counter at 23672 as the Sinclair ROM's does,
+// and, like that one, does nothing else at all — so a 48K game that waits for a
+// frame runs with no Sinclair ROM in the machine, and finds nothing of this ROM's
+// own in its memory or on its screen. None of it comes from a Spectrum ROM — it
+// is written for this emulator, so the machine always boots to a screen instead
+// of an empty one.
 
 const ROM_SIZE = 16384;
 const FONT_AT = 0x0200;  // 64 glyphs, eight bytes each
 const TABLE_AT = 0x0400; // the lines of text
-const COUNTER_AT = 0x5b00; // one byte of RAM the interrupt counts frames in
+const COUNTER_AT = 0x5b00; // one byte of RAM the boot screen's idle loop counts in
 // The 48K frame counter at 23672, which a 48K program waits on: the Sinclair
-// ROM's interrupt handler ticks it, and so does this one, so a game that waits
-// for a frame moves a frame at a time with no Sinclair ROM in the machine.
+// ROM's interrupt handler ticks it, and so does this one — and nothing else, so a
+// game that waits for a frame moves a frame at a time with no Sinclair ROM in the
+// machine, and nothing of this ROM's own in its memory.
 const FRAME_AT = 0x5c78;
 
 // Screen address of a character cell, row 0-23 and column 0-31.
@@ -126,23 +129,20 @@ function assemble() {
   org(0x0000);
   jump(0xc3, 'start'); // JP start
 
-  // 0x0038: the 50 Hz interrupt, which counts the frames and blinks the cursor.
+  // 0x0038: the 50 Hz interrupt, which counts the frames — and nothing else.
+  // A game that runs with no Sinclair ROM in the machine is given this handler
+  // for its every frame, so it does exactly what the Sinclair ROM's does: it
+  // ticks the frame counter at 23672, which is the one thing such a game asks of
+  // its ROM. Its own housekeeping — the counter of the cursor's blink, and the
+  // cursor itself, which is a byte of the screen — would land in the game's
+  // memory and on its picture instead, once a frame and once every sixteen, so
+  // that is all done by the idle loop below, which only this ROM runs.
   org(0x0038);
   db(0xf5);                                  // PUSH AF
   db(0xe5);                                  // PUSH HL
   db(0x2a, FRAME_AT & 0xff, FRAME_AT >> 8);  // LD HL,(23672): a 48K game's frame
   db(0x23);                                   // INC HL
   db(0x22, FRAME_AT & 0xff, FRAME_AT >> 8);  // LD (23672),HL
-  db(0x3a, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD A,(counter)
-  db(0x3c);                                  // INC A
-  db(0x32, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD (counter),A
-  db(0xe6, 0x0f);                            // AND 0x0F: toggle every 16 frames
-  jump(0xc2, 'isr-end');                      // JP NZ,isr-end
-  db(0x21, CURSOR_AT & 0xff, CURSOR_AT >> 8); // LD HL,cursor
-  db(0x7e);                                   // LD A,(HL)
-  db(0xee, 0xff);                             // XOR 0xFF
-  db(0x77);                                   // LD (HL),A
-  mark('isr-end');
   db(0xe1);                                   // POP HL
   db(0xf1);                                   // POP AF
   db(0xfb);                                   // EI
@@ -235,11 +235,22 @@ function assemble() {
   db(0xdd, 0x23);                  // INC IX
   db(0xc9);                        // RET
 
-  // Idle: the interrupt does the rest.
+  // Idle: the interrupt has counted the frame, and the cursor blinks every
+  // sixteen of them. Both are done here rather than in the handler, so a game
+  // that runs with this ROM is given nothing but its frame counter.
   mark('idle');
   db(0xfb);                        // EI
   mark('wait');
-  db(0x76);                        // HALT
+  db(0x76);                        // HALT: the interrupt counted the frame
+  db(0x3a, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD A,(counter)
+  db(0x3c);                        // INC A
+  db(0x32, COUNTER_AT & 0xff, COUNTER_AT >> 8); // LD (counter),A
+  db(0xe6, 0x0f);                  // AND 0x0F: toggle every 16 frames
+  jump(0xc2, 'wait');              // JP NZ,wait
+  db(0x21, CURSOR_AT & 0xff, CURSOR_AT >> 8); // LD HL,cursor
+  db(0x7e);                        // LD A,(HL)
+  db(0xee, 0xff);                  // XOR 0xFF
+  db(0x77);                        // LD (HL),A
   jump(0xc3, 'wait');              // JP wait
 
   // The text: a cell address, the characters and a nul per line.
