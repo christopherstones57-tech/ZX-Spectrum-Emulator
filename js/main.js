@@ -1,6 +1,6 @@
 // Application: screen, sound, joystick, keyboard, tape, menus and save states.
 
-import { Machine, RASTER_W, RASTER_H } from './machine.js';
+import { Machine, RASTER_W, RASTER_H, romKind } from './machine.js';
 import { BOOT_ROM, BOOT_ROM_128 } from './bootrom.js';
 import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence } from './keys.js';
 import { AudioOutput } from './audio.js';
@@ -404,20 +404,8 @@ function updateBanner() {
   fitScreen();
 }
 
-// A Sinclair ROM says what it is: the 48 BASIC ROM carries the BASIC error
-// messages, the 128 editor ROM the menu's own text. Both are 16 KB, and a 32 KB
-// 128K image holds the editor ROM first and the 48 BASIC ROM second.
-function romKind(bytes) {
-  let text = '';
-  const chunk = 0x2000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    text += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  if (text.indexOf('Nonsense in BASIC') >= 0) return '48';
-  if (text.indexOf('128 BASIC') >= 0 || text.indexOf('Calculator') >= 0) return '128';
-  return 'other';
-}
-
+// Both Sinclair ROMs are 16 KB, and a 32 KB 128K image holds the editor ROM
+// first and the 48 BASIC ROM second, so one import can fill the slot of each.
 async function importROM(which, file) {
   try {
     const buf = new Uint8Array(await file.arrayBuffer());

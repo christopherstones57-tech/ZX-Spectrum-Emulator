@@ -26,6 +26,9 @@ const SCREEN_BYTES = 6144 + 768; // pixel bytes, then the attributes
 // Tape Loader and its LOAD spin here too.
 const LD_BYTES = 0x0556;
 const LD_EDGE_END = 0x0605;
+// The Sinclair ROM's character set: an eight-byte glyph for each character from
+// the space (+20) to the © (+7F), which is the last 0x300 bytes of the ROM.
+const CHARSET_AT = 0x3d00;
 
 const PALETTE_RGB = [
   0x000000, 0x0000d7, 0xd70000, 0xd700d7, 0x00d700, 0x00d7d7, 0xd7d700, 0xd7d7d7,
@@ -36,6 +39,27 @@ for (let i = 0; i < 16; i++) {
   const v = PALETTE_RGB[i];
   const r = (v >> 16) & 0xff, g = (v >> 8) & 0xff, b = v & 0xff;
   PALETTE[i] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+}
+
+// What kind of ROM an image is, by the words it carries: 48 BASIC holds its
+// error messages, the 128's editor ROM the words of its menu and of 128 BASIC.
+//
+// Every message of a Sinclair ROM ends on a character with its top bit set, which
+// is how the ROM knows where the message ends and its printing routine stops — so
+// that bit is taken off before the words are looked for, or not one of them would
+// be found. 128 BASIC's reports are 48 BASIC's and more, so the 128's own words
+// are looked for first: its editor ROM holds "Nonsense in BASIC" as well.
+export function romKind(bytes) {
+  let text = '';
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const part = new Uint8Array(bytes.subarray(i, i + chunk));
+    for (let j = 0; j < part.length; j++) part[j] &= 0x7f;
+    text += String.fromCharCode.apply(null, part);
+  }
+  if (text.indexOf('128 BASIC') >= 0 || text.indexOf('Calculator') >= 0) return '128';
+  if (text.indexOf('Nonsense in BASIC') >= 0) return '48';
+  return 'other';
 }
 
 export class Machine {
@@ -466,19 +490,20 @@ export class Machine {
 
   // The ROM's character set as a table from a glyph's eight bytes to the
   // character it is: the machine keeps pictures and no text at all, so a cell is
-  // read by matching its bytes against the glyphs. The 128's editor ROM and 48
-  // BASIC carry the same characters for 32 to 127, and both are read so a ROM
-  // that keeps its set elsewhere still matches.
+  // read by matching its bytes against the glyphs. The set begins with the space,
+  // so the glyph of a character is that many glyphs in from it. The 128's editor
+  // ROM and 48 BASIC carry the same characters for 32 to 127, and both are read
+  // so a ROM that keeps its set elsewhere still matches.
   glyphTable() {
     const roms = [this.rom48, this.rom128, this.pages[0]];
     if (this.glyphRoms && roms.every((r, i) => r === this.glyphRoms[i])) return this.glyphs;
     const table = new Map();
     for (const rom of roms) {
-      if (!rom || rom.length < 0x3d00 + 96 * 8) continue;
+      if (!rom || rom.length < CHARSET_AT + 96 * 8) continue;
       for (let code = 32; code < 128; code++) {
         let key = '';
         for (let i = 0; i < 8; i++) {
-          key += String.fromCharCode(rom[0x3d00 + code * 8 + i]);
+          key += String.fromCharCode(rom[CHARSET_AT + (code - 32) * 8 + i]);
         }
         if (!table.has(key)) table.set(key, String.fromCharCode(code));
       }

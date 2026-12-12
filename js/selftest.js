@@ -4,7 +4,7 @@
 import { Z80 } from './z80.js';
 import { Tape } from './tape.js';
 import { AY } from './ay.js';
-import { Machine } from './machine.js';
+import { Machine, romKind } from './machine.js';
 import { loadSequence } from './keys.js';
 import { BOOT_ROM } from './bootrom.js';
 import { loadZ80 } from './snapshot.js';
@@ -553,6 +553,45 @@ check('The load keys follow the editor that is running', () => {
   const seq = (steps) => steps.map((keys) => keys.join('+')).join(' ');
   eq(seq(loadSequence(false)), 'j sym+p sym+p', '48 BASIC');
   eq(seq(loadSequence(true)), 'l o a d space sym+p sym+p', '128 editor');
+});
+
+// The machine keeps a picture and no text, so what a ROM has put on the screen is
+// read back by matching each cell against its character set: an eight-byte glyph
+// for every character from the space (+20) onwards. Reading the set from the
+// wrong place in the ROM names every character as another, and neither the prompt
+// nor the LOAD "" that was typed would be recognised on the screen at all.
+check("A screen is read from the ROM's own character set", () => {
+  const rom = new Uint8Array(16384);
+  const glyph = [0x18, 0x24, 0x42, 0x7e, 0x42, 0x42, 0x42, 0x00]; // 'A'
+  rom.set(glyph, 0x3d00 + (0x41 - 0x20) * 8);
+  const m = new Machine();
+  m.setROMs(rom, null);
+  m.setMachine(48);
+  m.updatePages();
+  const scr = m.ramPages[0];
+  for (let i = 0; i < 8; i++) scr[i << 8] = glyph[i];  // the cell at 0, 0
+  eq(m.screenText()[0], 'A', 'the character in the cell');
+});
+
+// A ROM is known by the words in it, and each of its messages ends on a
+// character with the top bit set, which is where the ROM's printing stops: that
+// bit has to be read off first, or a 48 BASIC ROM is a ROM of no known words and
+// no LOAD "" is ever typed at it.
+check('A ROM is known by the words in it', () => {
+  const put = (rom, words, at) => {
+    for (let i = 0; i < words.length; i++) {
+      rom[at + i] = words.charCodeAt(i) | (i === words.length - 1 ? 0x80 : 0);
+    }
+    return rom;
+  };
+  eq(romKind(put(new Uint8Array(16384), 'Nonsense in BASIC', 0x1000)), '48', '48 BASIC');
+  eq(romKind(put(new Uint8Array(16384), '128 BASIC', 0x1000)), '128', 'the 128 editor ROM');
+  // 128 BASIC's reports are 48 BASIC's and more, so the ROM that holds both is
+  // the 128's editor ROM and not a 48 BASIC.
+  const editor = put(new Uint8Array(16384), 'Nonsense in BASIC', 0x1000);
+  put(editor, 'Calculator', 0x1200);
+  eq(romKind(editor), '128', "the 128 editor ROM, whose errors are 48 BASIC's too");
+  eq(romKind(new Uint8Array(16384)), 'other', 'a ROM of no known words');
 });
 
 check('128K paging moves RAM banks through port 0x7FFD', () => {
