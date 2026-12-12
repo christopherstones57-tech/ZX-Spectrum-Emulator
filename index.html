@@ -190,13 +190,17 @@
 
 <div id="toast" class="hidden"></div>
 
-<input id="file-rom48" type="file" accept=".rom,.bin,application/octet-stream" hidden>
-<input id="file-rom128" type="file" accept=".rom,.bin,application/octet-stream" hidden>
-<input id="file-game" type="file" accept=".tap,.tzx,.sna,.z80,application/octet-stream" hidden>
+<!-- A tape is picked by any file: iOS asks its type of the file's name, and a
+     .tap, .tzx, .sna or .z80 is a type it does not know, so an accept list of
+     those names greys every game out in the Files picker. The names are checked
+     in the code instead, and a file that is not a game is refused there. -->
+<input id="file-rom48" type="file" hidden>
+<input id="file-rom128" type="file" hidden>
+<input id="file-game" type="file" hidden>
 <!-- Multiple files on every device; a folder on a desktop browser, which lets
      a whole collection go in at once. iOS ignores webkitdirectory and shows the
      multi-file picker instead. -->
-<input id="file-games" type="file" multiple accept=".tap,.tzx,.sna,.z80,application/octet-stream" hidden>
+<input id="file-games" type="file" multiple hidden>
 <input id="file-games-folder" type="file" multiple webkitdirectory directory hidden>
 
 <script type="module" src="js/main.js"></script>
