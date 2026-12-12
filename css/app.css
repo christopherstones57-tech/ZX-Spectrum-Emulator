@@ -461,6 +461,9 @@ button {
 
 .key:active .sym, .key.on .sym { color: #cfe9dc; }
 
+/* The line under the keys, which says how the ROM in the machine takes them. */
+#kb-hint { margin: 6px 2px 0; }
+
 /* With the Spectrum keyboard open the picture, the joystick, the fire button and
    the keys all share the height, so the controls and the keys get tighter. */
 body.kb-open #controls { padding: 6px 12px; }

@@ -547,6 +547,7 @@ function updateModelUI() {
   $('model-hint').textContent = romsReady()
     ? 'Your imported ROM runs both machines. The 128K machine also has its AY sound chip.'
     : 'The built-in boot ROM runs both machines. Import a ROM for BASIC and tape loading.';
+  syncKbHint();
 }
 
 // A game picked in the Files app and one picked in the library differ only in
@@ -1314,9 +1315,39 @@ function syncShiftLock() {
   btn.textContent = on ? 'UNLOCK SHIFT' : 'SHIFT LOCK';
 }
 
+// A phone key has room for one legend and no more, so the keyword a 48 BASIC
+// letter key stands for — CLEAR on X, PRINT on P — cannot be printed on the key
+// as it is on the machine. The line under the keys says how the ROM that is
+// running takes them instead: a 48 makes a letter its keyword, and a 128 has no
+// keyword keys at all.
+function syncKbHint() {
+  const hint = $('kb-hint');
+  if (!hint) return;
+  const kind = runningRomKind();
+  if (kind === '48') {
+    hint.textContent = '48 BASIC: a letter key is the keyword itself — X is CLEAR, P is PRINT, '
+      + 'J is LOAD — with no shift of its own. SYMBOL SHIFT gives the symbol under the key.';
+  } else if (kind === '128') {
+    hint.textContent = '128 BASIC has no keyword keys: a word is typed letter by letter, CLEAR '
+      + 'as C L E A R. SYMBOL SHIFT gives the symbol under the key.';
+  } else if (kind === 'custom') {
+    hint.textContent = 'This ROM takes the keys its own way: a letter may be its keyword, as in '
+      + '48 BASIC, or the letter itself.';
+  } else if (machine.is128) {
+    hint.textContent = 'The built-in 128 boot ROM takes the cursor keys and ENTER for its menu, and '
+      + 'no key to type: import a 128K ROM in MENU → Boot ROMs for its menu and 128 BASIC.';
+  } else {
+    hint.textContent = 'The built-in boot ROM reads no keys — import a 48K or 128K ROM in '
+      + 'MENU → Boot ROMs to type.';
+  }
+}
+
 function showKeyboard(show) {
   const bar = $('keyboard');
   bar.classList.toggle('hidden', !show);
+  // The line under the keys is set before the panel is measured, so that held
+  // sideways the app ends above all of it and not over the last line.
+  syncKbHint();
   $('btn-kb').classList.toggle('active', show);
   $('app').classList.toggle('kb-open', show);
   document.body.classList.toggle('kb-open', show);

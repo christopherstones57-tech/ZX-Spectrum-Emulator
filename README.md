@@ -95,13 +95,19 @@ save states.
   for fine control, or a cross of four fixed directions whose corners give the
   diagonals, which suits games that only know four ways to go.
 - **KEYBOARD** shows the Spectrum keyboard under the picture, over the joystick
-  row, which stay usable: CAPS SHIFT and SYMBOL SHIFT latch, so pressing CAPS
-  SHIFT and then a key gives you the shifted symbol (or a keyword, in 48 BASIC).
-  **SHIFT LOCK** in the row above the keyboard holds CAPS SHIFT down until it is
-  tapped again, so a whole line comes out in shifted symbols; the chip reads
-  UNLOCK SHIFT while the lock is on. A tape with AGD in its name — a game maker's
-  own editor — puts the keys up by itself as it is loaded, since that screen is
-  typed at more than played.
+  row, which stay usable: CAPS SHIFT and SYMBOL SHIFT latch, so SYMBOL SHIFT and
+  then a key gives you the symbol written under it. A keyword is not a shifted
+  key: in 48 BASIC a letter key is the keyword itself, so **X** types CLEAR,
+  **P** PRINT and **J** LOAD with no shift at all, and the two shifts together
+  are the ROM's extended mode — CAPS SHIFT with SYMBOL SHIFT and then E is ATN,
+  and a three-key press is read as one shift and one key, so CLEAR never comes
+  of it. 128 BASIC has no keyword keys: its words are typed letter by letter,
+  CLEAR as **C L E A R** included. The line under the keys says how the ROM in
+  the machine takes them. **SHIFT LOCK** in the row above the keyboard holds
+  CAPS SHIFT down until it is tapped again, so a whole line comes out in shifted
+  symbols; the chip reads UNLOCK SHIFT while the lock is on. A tape with AGD in
+  its name — a game maker's own editor — puts the keys up by itself as it is
+  loaded, since that screen is typed at more than played.
 - **PAUSE** freezes the machine; **MENU** has the machine type, ROMs (import and
   unload), tape controls, save states, joystick type, volume, scanlines and the
   option to hide the border. Under the machine type it also shows the speed: at
