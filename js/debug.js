@@ -57,7 +57,10 @@ export class DebugLog {
     this.watchTicks = 0;
     this.lastNow = 0;
     this.firstNow = 0;
-    this.since = performance.now();
+    // The time the machine has actually run in, which is the second of play the
+    // report counts its rates against: a machine stopped at a pause, or one whose
+    // page was away, is not a machine that has made too little sound.
+    this.playMs = 0;
   }
 
   // One animation frame: the gap it waited for, what it cost, and what the
@@ -79,7 +82,10 @@ export class DebugLog {
     // A tick that runs no frame leaves the picture as it was: the eye sees the
     // same picture twice, which is what judder is made of on a 60 Hz screen.
     if (!frames) this.empty++;
-    if (gap > 0) push(this.rafMs, gap);
+    if (gap > 0) {
+      push(this.rafMs, gap);
+      this.playMs += gap;
+    }
     push(this.loopMs, busy);
   }
 
@@ -104,9 +110,11 @@ function push(list, value) {
 // --- the report -------------------------------------------------------
 export function buildReport(state) {
   const { debug, machine, audio, settings, roms, samples, paused, hidden } = state;
-  const now = performance.now();
-  const elapsed = Math.max(0.001, (now - debug.since) / 1000);
-  const playSec = Math.max(0.001, (debug.lastNow - debug.firstNow) / 1000);
+  // The seconds of play are the ones the machine ran in: a pause, a page that was
+  // away and a tape load that was raced make no frames and no samples, so counting
+  // them would read as a phone that is too slow and a machine that makes too
+  // little sound, when neither is so.
+  const playSec = Math.max(0.001, debug.playMs / 1000);
   const raf = statsOf(debug.rafMs);
   const loop = statsOf(debug.loopMs);
   const card = audio.stats;
@@ -114,7 +122,7 @@ export function buildReport(state) {
   const line = (text) => out.push(text);
 
   line('ZX Spectrum — debug report');
-  line(stamp(new Date()) + ' · ' + elapsed.toFixed(1) + ' s of play'
+  line(stamp(new Date()) + ' · ' + playSec.toFixed(1) + ' s of play'
     + (paused ? ' · paused' : '') + (hidden ? ' · page hidden' : ''));
   line('');
   line('DEVICE');
@@ -153,11 +161,11 @@ export function buildReport(state) {
   line('  card ' + cardLine(audio, card));
   line('  pulls ' + card.pumps + ' · longest gap ' + Math.round(card.gapMax)
     + ' ms · missing ' + card.missing + ' samples · dropped ' + card.dropped);
-  const rate = sampleRate(samples, now);
+  const rate = samples && playSec > 0.5 ? samples.count / playSec : 0;
   line('  the machine makes ' + (rate ? Math.round(rate) : '-') + ' samples/s · the card asks for '
     + (audio.ctx ? audio.ctx.sampleRate : 48000) + '/s');
-  line('  ' + ayLine(machine.ay, elapsed));
-  line('  beeper ' + machine.beeper + ' · ' + Math.round((machine.beeperFlips || 0) / elapsed)
+  line('  ' + ayLine(machine.ay, playSec));
+  line('  beeper ' + machine.beeper + ' · ' + Math.round((machine.beeperFlips || 0) / playSec)
     + ' flips/s, which is a 48K game\'s tune · border ' + machine.border);
   line('');
   line('WHAT IT MEANS');
@@ -169,6 +177,9 @@ export function buildReport(state) {
   line('  them is a game that has stopped playing.');
   line('  samples missing with a queue that ran short: the sound broke up in');
   line('  the card, which is the cushion or the phone and not the game.');
+  line('  a card interrupted or suspended: iOS has taken the sound away — the');
+  line('  page was put away, or the phone was in a call — and nothing is heard');
+  line('  through it until it is given back, however the game is playing.');
   line('  steps of two frames: two game frames were shown in one, which is a');
   line('  walk that jumps rather than a game that stutters.');
   return out.join('\n');
@@ -276,18 +287,10 @@ function cardLine(audio, stats) {
     + ' · cushion ' + Math.round(audio.cushionMs || 0) + ' ms';
 }
 
-// How many samples a second the machine is making: fewer than the card asks for
-// is a queue that drains, and that is a tune that stops.
-function sampleRate(samples, now) {
-  if (!samples || !samples.since || !samples.count) return 0;
-  const span = (now - samples.since) / 1000;
-  return span > 0.5 ? samples.count / span : 0;
-}
-
 // The AY as the game left it: the period and volume of each channel, the mixer
 // and the envelope, and how often it was written — a tune that stops has either
 // stopped being written or been silenced in these registers.
-function ayLine(ay, elapsed) {
+function ayLine(ay, playSec) {
   const r = ay.regs;
   const channels = [];
   for (let c = 0; c < 3; c++) {
@@ -295,7 +298,7 @@ function ayLine(ay, elapsed) {
     const vol = r[8 + c];
     channels.push(hex(period, 3) + '/' + (vol & 0x0f) + ((vol & 0x10) ? 'E' : ''));
   }
-  return 'AY writes ' + Math.round((ay.writes || 0) / elapsed) + '/s ('
+  return 'AY writes ' + Math.round((ay.writes || 0) / playSec) + '/s ('
     + (ay.writes || 0) + ' since reset) · channels ' + channels.join(' ')
     + ' (period/volume) · mixer ' + hex(r[7], 2)
     + ' · envelope ' + hex(r[13], 2) + '/' + hex(r[11] | (r[12] << 8), 4)

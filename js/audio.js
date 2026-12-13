@@ -13,6 +13,9 @@ export class AudioOutput {
     this.ctx = null;
     this.node = null;
     this.gain = null;
+    // Whether the card has been asked to come back and has not said yet, which
+    // keeps a tap from asking it again while the phone has the sound.
+    this.resuming = false;
     this.ring = new Float32Array(48000 * 4);
     this.writePos = 0;
     this.readPos = 0;
@@ -76,8 +79,21 @@ export class AudioOutput {
       this.readPos = 0;
       this.prime();
     }
-    if (this.ctx.state === 'suspended') {
+    // iOS gives an interrupted audio session a state of its own — a call, another
+    // app's sound, the page taken away — and a graph left in it plays nothing and
+    // is never pulled from, however long the game runs. It is not suspended, so
+    // it was never asked to come back: every state that is not running is resumed
+    // here. What the machine wrote while the card was away is dropped, since the
+    // sound would otherwise come back seconds behind the picture.
+    if (this.ctx.state !== 'running' && !this.resuming) {
+      // A card that is interrupted keeps its resume pending until the phone gives
+      // the sound back, and a finger on the stick asks for it again every time: one
+      // wait is kept, and the promise that ends it is the one that starts the
+      // sound, so what was queued meanwhile is dropped then.
+      this.resuming = true;
       try { await this.ctx.resume(); } catch (e) { /* ignore */ }
+      this.resuming = false;
+      if (this.ctx.state === 'running') this.flush();
     }
     return true;
   }

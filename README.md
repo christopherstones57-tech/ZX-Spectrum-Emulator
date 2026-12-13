@@ -154,7 +154,11 @@ registers the report lists say with which write it did — a 48K has no AY at al
 so its tune is the beeper's flips a second, and none of them is a tune that has
 stopped. The sound card's own lines are what is heard through it: samples missing
 with the queue short is a sound that broke up in the card, and the cushion it is
-kept ahead by is what stops a pull of samples finding it empty.
+kept ahead by is what stops a pull of samples finding it empty. Every rate it
+gives is a second of play, which is the time the machine ran in — a pause, a page
+left away and a tape load it raced are not a phone that is too slow — and a card
+the report calls interrupted is iOS holding the sound away from the page, a call
+or another app on the phone, which nothing is heard through until it is given back.
 
 ## What is emulated
 

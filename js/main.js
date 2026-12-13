@@ -32,10 +32,9 @@ const audio = new AudioOutput();
 // report in the menu: a game that stutters or a tune that stops says nothing on
 // a phone's screen, and these numbers say which part is behind it.
 const debug = new DebugLog();
-// The sound samples the machine has made, and when it made the first of them: a
-// machine that makes fewer a second than the card asks for drains the queue, and
-// that is a tune that stops.
-const made = { count: 0, since: 0 };
+// The sound samples the machine has made: a machine that makes fewer a second
+// than the card asks for drains the queue, and that is a tune that stops.
+const made = { count: 0 };
 // A tape load is run as fast as the phone allows: what is made for the sound
 // card meanwhile is a load played at twenty times its speed, which is noise, so
 // nothing is written to it while the machine is catching up.
@@ -44,7 +43,6 @@ machine.onSample = (s) => {
   if (warping) return;
   audio.write(s);
   made.count++;
-  if (!made.since) made.since = performance.now();
 };
 
 const settings = {
@@ -180,9 +178,9 @@ function present() {
 
 // -------------------------------------------------------------------- audio
 // The sound card is started again whenever it is not running: iOS suspends it
-// when the page goes away, after an interruption, and with the ringers off, and
-// a graph left suspended plays nothing at all. Asking every time costs nothing
-// while it is running.
+// when the page goes away and with the ringers off, and gives it a state of its
+// own while it is interrupted, and a graph left in either plays nothing at all.
+// Asking every time costs nothing while it is running.
 let lastAudioTry = 0;
 
 function ensureAudio() {
@@ -271,9 +269,11 @@ function loop(now) {
     } while (machine.loading && warped < 1000 && performance.now() < until);
     warping = false;
     // The sound is made for the play clock, not for the warp: start again
-    // from what the machine produces from now on.
+    // from what the machine produces from now on. The load is no second of
+    // play either, so the report leaves its time out of the rates it counts.
     audio.flush();
     frameAcc = 0;
+    debug.idle();
   }
 
   // The sound follows the machine; anything more than a quarter of a second
@@ -378,6 +378,10 @@ function setPaused(flag) {
   if (flag) return;
   lastFrame = performance.now();
   frameAcc = 0;
+  // The pause is no second of play, and neither is the time the page was away:
+  // the report counts its rates over the time the machine ran, so the wait that
+  // has just ended is left out of it rather than read as a phone too slow.
+  debug.idle();
   // iOS suspends the sound while the page is away, and the samples are made for
   // its clock, so the audio is started again and what was queued is dropped.
   ensureAudio();
