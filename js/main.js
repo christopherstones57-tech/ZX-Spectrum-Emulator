@@ -4,6 +4,7 @@ import { Machine, RASTER_W, RASTER_H, romKind } from './machine.js';
 import { BOOT_ROM, BOOT_ROM_128 } from './bootrom.js';
 import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence } from './keys.js';
 import { AudioOutput } from './audio.js';
+import { DebugLog, buildReport } from './debug.js';
 import { loadSNA, loadZ80 } from './snapshot.js';
 import * as store from './storage.js';
 
@@ -27,11 +28,24 @@ window.addEventListener('unhandledrejection', (e) => {
 const machine = new Machine();
 const kb = new SpectrumKeyboard(machine);
 const audio = new AudioOutput();
+// What the animation frames, the machine and the sound card did, for the debug
+// report in the menu: a game that stutters or a tune that stops says nothing on
+// a phone's screen, and these numbers say which part is behind it.
+const debug = new DebugLog();
+// The sound samples the machine has made, and when it made the first of them: a
+// machine that makes fewer a second than the card asks for drains the queue, and
+// that is a tune that stops.
+const made = { count: 0, since: 0 };
 // A tape load is run as fast as the phone allows: what is made for the sound
 // card meanwhile is a load played at twenty times its speed, which is noise, so
 // nothing is written to it while the machine is catching up.
 let warping = false;
-machine.onSample = (s) => { if (!warping) audio.write(s); };
+machine.onSample = (s) => {
+  if (warping) return;
+  audio.write(s);
+  made.count++;
+  if (!made.since) made.since = performance.now();
+};
 
 const settings = {
   model: 48,
@@ -158,9 +172,10 @@ function applyScanlines() {
 function present() {
   // A static screen — most of an arcade adventure — is already on the canvas:
   // neither the 139,776 pixels nor handing them over is worth doing again.
-  if (!machine.present(pixels32, settings.crop)) return;
+  if (!machine.present(pixels32, settings.crop)) return false;
   if (settings.scanlines) applyScanlines();
   screenCtx.putImageData(imageData, 0, 0);
+  return true;
 }
 
 // -------------------------------------------------------------------- audio
@@ -190,13 +205,11 @@ const FRAME_MS = 69888 / 3500;
 const speed = { frames: 0, busy: 0, start: 0 };
 let drawerOpen = false;
 let presentCount = 0;
-// The end of the current racing of a load, and 0 when no load is running.
-let warpUntil = 0;
 
 function loop(now) {
   rafId = requestAnimationFrame(loop);
-  if (!running) { lastFrame = now; frameAcc = 0; return; }
-  if (paused) { lastFrame = now; frameAcc = 0; return; }
+  if (!running) { lastFrame = now; frameAcc = 0; debug.idle(); return; }
+  if (paused) { lastFrame = now; frameAcc = 0; debug.idle(); return; }
 
   tickSchedule();
   sweepPointers();
@@ -207,7 +220,21 @@ function loop(now) {
   // as long as it takes, while a full buffer turns into seconds of delay.
   const dt = Math.min(now - lastFrame, FRAME_MS * 3);
   lastFrame = now;
-  frameAcc += dt;
+  // The machine's own clock is followed, and the sound card's queue is what
+  // keeps it in step with the card: a queue short of its cushion is a machine
+  // that has made a moment too little sound, and one over the cushion a machine
+  // that has made too much, so its clock is run a hair fast or slow until the
+  // queue is back where it belongs. The hair is four thousandths, which is
+  // nothing in the picture and keeps the tune whole on a phone whose own clock
+  // does not quite match the machine's.
+  let pace = 1;
+  if (audio.running) {
+    const queued = audio.buffered();
+    const cushion = audio.cushionSamples();
+    if (queued < cushion * 0.5) pace = 1.004;
+    else if (queued > cushion * 1.5) pace = 0.996;
+  }
+  frameAcc += dt * pace;
 
   const t0 = performance.now();
   let frames = 0;
@@ -217,34 +244,36 @@ function loop(now) {
     frameAcc -= FRAME_MS;
     frames++;
   }
-  // A machine slower than the clock keeps its own speed instead of building a
-  // debt it can never pay back, so the picture stays in real time.
-  if (frameAcc > FRAME_MS) frameAcc = FRAME_MS;
+  // A frame still owed after three is a machine behind the clock: the picture
+  // falls further behind the sound with every animation frame from here on.
+  const behind = frameAcc >= FRAME_MS;
+  // What the machine is owed it is paid over the next few animation frames, not
+  // dropped: a machine that loses a hundredth of its frames a second makes a
+  // hundredth of the sound it should, and the card then runs dry. Only a phone
+  // that cannot keep up at all would never pay the debt back, so a quarter of a
+  // second of it is all that is kept.
+  if (frameAcc > FRAME_MS * 12) frameAcc = FRAME_MS * 12;
 
-  // A load is the CPU waiting for edges the tape already holds: while one is
-  // running, the machine goes at whatever speed the phone can give, so a load
-  // that took a minute in 1982 takes a second or so. A game that sits in the
-  // same kind of loop waiting for a key is not a load, so the racing stops
-  // after a couple of seconds whatever else happens.
+  // A load is the CPU waiting for edges the tape already holds: while the ROM
+  // is in its loader the machine goes at whatever speed the phone can give, so a
+  // load that took a minute in 1982 takes a second or so. The racing ends with
+  // the load itself — the tape runs out, or the ROM leaves its loader — and a
+  // game sitting in a loop of its own is not at the loader's address at all, so
+  // nothing is raced behind its back.
   let warped = 0;
   if (machine.loading) {
-    if (!warpUntil) warpUntil = performance.now() + 2500;
-    if (performance.now() < warpUntil) {
-      warping = true;
-      const until = performance.now() + 15;
-      do {
-        machine.runFrame();
-        tickFrameWaiters();
-        warped++;
-      } while (machine.loading && warped < 1000 && performance.now() < until);
-      warping = false;
-      // The sound is made for the play clock, not for the warp: start again
-      // from what the machine produces from now on.
-      audio.flush();
-      frameAcc = 0;
-    }
-  } else {
-    warpUntil = 0;
+    warping = true;
+    const until = performance.now() + 15;
+    do {
+      machine.runFrame();
+      tickFrameWaiters();
+      warped++;
+    } while (machine.loading && warped < 1000 && performance.now() < until);
+    warping = false;
+    // The sound is made for the play clock, not for the warp: start again
+    // from what the machine produces from now on.
+    audio.flush();
+    frameAcc = 0;
   }
 
   // The sound follows the machine; anything more than a quarter of a second
@@ -257,18 +286,24 @@ function loop(now) {
     ensureAudio();
   }
 
+  let drawn = false;
+  let covered = false;
   if (frames || warped) {
     // The menu covers the picture almost completely, so a quarter of the frames
     // are drawn while it is open: enough to keep the strip beside it alive, and
     // it leaves the phone free for the menu itself.
     presentCount++;
     if (!drawerOpen || (presentCount & 3) === 0) {
-      present();
+      drawn = present();
       updateTapeChip();
+    } else {
+      covered = true;
     }
   }
   if (machine.tapeWanted) tapeHint();
-  updateSpeed(performance.now() - t0, frames, now);
+  const busy = performance.now() - t0;
+  debug.record(now, busy, frames, warped, drawn, covered, behind);
+  updateSpeed(busy, frames, now);
 }
 
 function updateSpeed(busy, frames, now) {
@@ -321,6 +356,7 @@ function hex4(v) {
 function watchFrame() {
   if (!running || paused) return;
   if (performance.now() - lastFrame < 320) return;
+  debug.watch();
   lastFrame = performance.now();
   frameAcc = 0;
   tickSchedule();
@@ -404,73 +440,86 @@ function updateBanner() {
   fitScreen();
 }
 
-// Both Sinclair ROMs are 16 KB, and a 32 KB 128K image holds the editor ROM
-// first and the 48 BASIC ROM second, so one import can fill the slot of each.
-async function importROM(which, file) {
+// Both ROMs of either machine are 16 KB images: ROM 1 is 48 BASIC, which the 48K
+// runs and the 128 keeps as its second chip, and ROM 0 is the 128's editor and
+// menu. A 128's set comes as two files, so a pick of both fills both slots, and
+// one 32 KB file holds the same pair with ROM 0 first.
+const ROM_SIZE = 16384;
+
+// Which chip an image is. Its own words say it where they say anything; a ROM
+// whose words say nothing — a translated one, or one whose messages were taken out
+// — is placed by its name, and one that says nothing either way goes in the slot
+// whose IMPORT was tapped.
+function romSlotOf(name, bytes) {
+  const kind = romKind(bytes);
+  if (kind === '128') return 0;
+  if (kind === '48') return 1;
+  const lower = String(name || '').toLowerCase();
+  if (/128|editor|menu|[-_]0\./.test(lower)) return 0;
+  return null;
+}
+
+async function importROMs(files, which) {
+  if (!files || !files.length) return;
+  const fallback = which === 'rom128' ? 0 : 1;
+  const placed = [];
   try {
-    const buf = new Uint8Array(await file.arrayBuffer());
-    if (which === 'rom48') {
-      if (buf.length === 32768) {
-        const basic = buf.slice(16384, 32768);
-        // The wrong half is refused only when it says what it is: a custom 48
-        // BASIC, whose messages are not the ones looked for, is taken as the ROM
-        // it was imported as.
-        if (romKind(basic) === '128') {
-          throw new Error('That 32 KB file holds no 48 BASIC ROM in its second half.');
-        }
-        rom48 = basic;
-        rom48Bad = false;
-        await store.kvSet('rom48', rom48);
-        if (!rom128 || rom128Bad) {
-          rom128 = buf.slice(0, 16384);
-          rom128Bad = false;
-          await store.kvSet('rom128', rom128);
-        }
-      } else if (buf.length === 16384) {
-        if (romKind(buf) === '128') {
-          throw new Error('That is the 128K editor ROM, which has no BASIC: a 48K machine stops at its © line. Import the 32 KB 128K file (its second half is the 48 BASIC ROM) or a 16 KB 48 BASIC ROM.');
-        }
-        rom48 = buf.slice();
-        rom48Bad = false;
-        await store.kvSet('rom48', rom48);
+    for (const file of files) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (buf.length === ROM_SIZE * 2) {
+        // ROM 0 first, as the 32 KB file keeps the pair.
+        placed.push({ at: 0, bytes: buf.slice(0, ROM_SIZE) });
+        placed.push({ at: 1, bytes: buf.slice(ROM_SIZE) });
+      } else if (buf.length === ROM_SIZE) {
+        const slot = romSlotOf(file.name, buf);
+        placed.push({ at: slot === null ? fallback : slot, bytes: buf.slice() });
       } else {
-        throw new Error('The 48K ROM must be 16384 bytes, or the 32 KB 128K file.');
+        toast(file.name + ': a boot ROM is 16 KB, or 32 KB with both');
       }
-    } else {
-      if (buf.length === 32768) {
-        rom128 = buf.slice(0, 16384);
-        const basic = buf.slice(16384, 32768);
-        if (!rom48 || rom48Bad) {
-          rom48 = basic;
-          rom48Bad = false;
-          await store.kvSet('rom48', rom48);
-        }
-      } else if (buf.length === 16384) {
-        if (romKind(buf) === '48') {
-          throw new Error('That is the 48 BASIC ROM: the 128K slot needs the 128 editor ROM, which comes first in the 32 KB 128K file.');
-        }
-        rom128 = buf.slice();
-      } else {
-        throw new Error('The 128K ROM must be 16384 or 32768 bytes.');
-      }
-      await store.kvSet('rom128', rom128);
     }
+    for (const part of placed) {
+      if (part.at === 0) {
+        rom128 = part.bytes;
+        rom128Bad = false;
+        await store.kvSet('rom128', rom128);
+      } else {
+        rom48 = part.bytes;
+        rom48Bad = false;
+        await store.kvSet('rom48', rom48);
+      }
+    }
+    if (!placed.length) return;
     updateRomUI();
     bootMachine();
-    toast('Boot ROM imported');
+    toast(placed.length > 1
+      ? 'Both boot ROMs imported — ROM 0 and ROM 1'
+      : 'Boot ROM imported into ROM ' + placed[0].at);
   } catch (err) {
     showError(err.message || 'Could not import that ROM');
   }
 }
 
+// What a slot holds, as its own words say it is: a slot that holds the other
+// chip than the one it is named for says so, since the two parts of a set are
+// alike in size and only their words tell them apart.
+function romStatus(rom) {
+  if (!rom) return null;
+  const kind = romKind(rom);
+  if (kind === '128') return 'imported · 128 editor';
+  if (kind === '48') return 'imported · 48 BASIC';
+  return 'imported · its words say nothing';
+}
+
 function updateRomUI() {
   const a = $('rom48-status');
   const b = $('rom128-status');
-  a.textContent = rom48 ? 'imported (16 KB)'
-    : rom48Bad ? 'the 128K editor ROM — needs 48 BASIC' : 'built-in ROM';
+  // ROM 1 is the 48 BASIC a 48K runs, and a 128's second chip; ROM 0 is the
+  // 128's editor and menu, which a 48K machine has no slot for.
+  a.textContent = romStatus(rom48)
+    || (rom48Bad ? 'the 128 editor ROM — ROM 1 needs 48 BASIC' : 'built-in ROM');
   a.classList.toggle('ok', !!rom48);
-  b.textContent = rom128 ? 'imported (16 KB)'
-    : rom128Bad ? 'the 48 BASIC ROM — needs the 128 editor' : 'built-in ROM';
+  b.textContent = romStatus(rom128)
+    || (rom128Bad ? 'the 48 BASIC ROM — ROM 0 needs the 128 editor' : 'built-in ROM');
   b.classList.toggle('ok', !!rom128);
   $('btn-unload-roms').classList.toggle('hidden', !romsReady() && !rom48Bad && !rom128Bad);
 }
@@ -1005,14 +1054,14 @@ function runningRomKind() {
 
 function noBasicMessage() {
   if (machine.is128 && runningRomKind() === '48') {
-    return 'This 128K runs 48 BASIC: import the 32 KB 128K ROM (the 128 editor ROM first) for its menu and 128 BASIC';
+    return 'This 128K runs 48 BASIC: import the 128 editor ROM, ROM 0, in MENU → Boot ROMs for its menu and 128 BASIC';
   }
   if (machine.is128 && !rom128) {
-    return 'Import the 32 KB 128K ROM (MENU → Boot ROMs) to load tapes on a 128K';
+    return 'Import the 128 editor ROM, ROM 0, in MENU → Boot ROMs to load tapes on a 128K';
   }
   return rom48Bad
-    ? 'The 48K ROM is the 128K editor ROM — import 48 BASIC to load games'
-    : 'Import a 48 BASIC ROM (MENU → Boot ROMs) to load a tape';
+    ? 'ROM 1 holds the 128 editor ROM, which is no BASIC — import 48 BASIC to load games'
+    : 'Import a 48 BASIC ROM, ROM 1, in MENU → Boot ROMs to load a tape';
 }
 
 // The 128's editor ROM prints its copyright line long before the menu is drawn,
@@ -1583,6 +1632,50 @@ function toast(message) {
   toast.timer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+// ------------------------------------------------------------ debug report
+function makeReport() {
+  return buildReport({
+    debug,
+    machine,
+    audio,
+    settings,
+    roms: { rom48: !!rom48, rom128: !!rom128 },
+    samples: made,
+    paused,
+    hidden: document.visibilityState === 'hidden'
+  });
+}
+
+function showReport(text) {
+  const box = $('debug-report');
+  box.textContent = text;
+  box.classList.remove('hidden');
+  box.scrollTop = 0;
+}
+
+// The report has to leave the phone to be read: the clipboard takes it, and
+// where the browser refuses that, the text is left selected in the box so a long
+// press copies it by hand.
+async function copyReport(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Report copied — paste it where it can be read');
+    return;
+  } catch (err) {
+    // No clipboard here, or iOS wants a tap of its own: the box is selected.
+  }
+  try {
+    const range = document.createRange();
+    range.selectNodeContents($('debug-report'));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    toast('Report selected — long press it to copy');
+  } catch (err) {
+    toast('Could not copy the report');
+  }
+}
+
 // ------------------------------------------------------------------- wake lock
 let wakeLock = null;
 async function requestWakeLock() {
@@ -1622,12 +1715,19 @@ function isTypingTarget(target) {
   const node = target && target.nodeType === 3 ? target.parentNode : target;
   if (!node || !node.tagName) return false;
   const tag = node.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || node.isContentEditable === true;
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  // The debug report is read and copied like a text field: what it says is text
+  // to be taken off the phone, not a key to the Spectrum.
+  if (node.closest && node.closest('.report')) return true;
+  return node.isContentEditable === true;
 }
 
 function bindUI() {
-  fileInput('file-rom48', (f) => importROM('rom48', f));
-  fileInput('file-rom128', (f) => importROM('rom128', f));
+  // Each pick can bring a 128's two ROMs at once, so both slots are filled by
+  // one import; a single file goes in the slot its own words, or its name, say it
+  // is, and one that says nothing goes in the slot that was tapped.
+  filesInput('file-rom48', (files) => importROMs(files, 'rom48'));
+  filesInput('file-rom128', (files) => importROMs(files, 'rom128'));
   fileInput('file-game', (f) => loadGame(f));
   filesInput('file-games', (files) => importGames(files));
   filesInput('file-games-folder', (files) => importGames(files));
@@ -1749,6 +1849,18 @@ function bindUI() {
 
   $('btn-save').addEventListener('click', saveState);
   $('btn-make-state').addEventListener('click', saveState);
+
+  // The report is taken while the game runs, so what it says is what the game
+  // was doing at the moment it read as stuttering or as silent.
+  $('btn-debug').addEventListener('click', () => {
+    showReport(makeReport());
+    toast('Report made — COPY REPORT takes it off the phone');
+  });
+  $('btn-copy-report').addEventListener('click', () => {
+    const text = makeReport();
+    showReport(text);
+    copyReport(text);
+  });
 
   $('btn-pause').addEventListener('click', () => {
     pausedByHide = false;
@@ -1920,16 +2032,23 @@ async function init() {
     if (saved) Object.assign(settings, saved);
     rom48 = (await store.kvGet('rom48')) || null;
     rom128 = (await store.kvGet('rom128')) || null;
-    // The 128 editor ROM is the menu ROM: it has no BASIC, so a 48K machine
-    // stops at its © line and never comes up at the BASIC prompt. Keep the file,
-    // but run the built-in boot ROM until 48 BASIC is imported.
+    // A set imported before the slots were named for their chips can have gone in
+    // the wrong way round, and each image is moved to the slot its own words say
+    // it is rather than thrown away — ROM 0 is the 128's editor and menu, ROM 1
+    // is 48 BASIC. An image that says nothing about itself is left where it is.
     if (rom48 && romKind(rom48) === '128') {
-      rom48Bad = true;
-      rom48 = null;
+      const editor = rom48;
+      rom48 = romKind(rom128) === '48' ? rom128 : null;
+      rom128 = editor;
+      await store.kvSet('rom48', rom48);
+      await store.kvSet('rom128', rom128);
     }
     if (rom128 && romKind(rom128) === '48') {
-      rom128Bad = true;
-      rom128 = null;
+      const basic = rom128;
+      rom128 = romKind(rom48) === '128' ? rom48 : null;
+      rom48 = basic;
+      await store.kvSet('rom48', rom48);
+      await store.kvSet('rom128', rom128);
     }
     const tape = await store.kvGet('tape');
     if (tape && tape.bytes) {

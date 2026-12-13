@@ -84,6 +84,9 @@ export class Machine {
 
     this.border = 7;
     this.beeper = 0;
+    // How often the speaker bit has been flipped: a 48K game's tune is made of
+    // these flips, so their rate says whether the tune is playing at all.
+    this.beeperFlips = 0;
     this.ear = 0;
     this.keys = new Uint8Array(8);
     this.kempston = 0;
@@ -151,6 +154,7 @@ export class Machine {
     this.locked = false;
     this.border = 7;
     this.beeper = 0;
+    this.beeperFlips = 0;
     this.ear = 0;
     this.kempston = 0;
     this.keys.fill(0);
@@ -258,7 +262,9 @@ export class Machine {
         this.border = border;
         this.recordBorder(border);
       }
-      this.beeper = (v & 0x10) ? 1 : 0;
+      const level = (v & 0x10) ? 1 : 0;
+      if (level !== this.beeper) this.beeperFlips++;
+      this.beeper = level;
     }
     if (this.is128) {
       if ((port & 0xc002) === 0xc000) this.ay.write(false, v);
@@ -352,21 +358,25 @@ export class Machine {
     tape.play(this.z80.ts);
   }
 
+  // One sample for every tsPerSample T-states the machine runs, with the time
+  // left over carried into the next sample rather than dropped: a leftover
+  // thrown away is a few percent of a second's samples, and a card given fewer
+  // than it asks for is a queue that runs dry — a tune that crackles and stops.
   produceSamples() {
-    const ts = this.z80.ts;
-    const elapsed = ts - this.lastSampleTs;
+    const elapsed = this.z80.ts - this.lastSampleTs;
     if (elapsed <= 0) return;
-    this.sampleAccum += elapsed * this.beeper;
+    this.lastSampleTs = this.z80.ts;
+    const period = this.tsPerSample;
+    if (!(period > 0)) return;
     this.accumTime += elapsed;
-    this.lastSampleTs = ts;
-    if (this.accumTime < this.tsPerSample) return;
-    const period = this.accumTime;
-    const beeperLevel = period > 0 ? this.sampleAccum / period : 0;
-    const ayLevel = this.is128 ? this.ay.step(period / 2) : 0;
-    const sample = (beeperLevel * 2 - 1) * 0.55 + ayLevel * 0.45;
-    this.sampleAccum = 0;
-    this.accumTime = 0;
-    if (this.onSample) this.onSample(sample);
+    this.sampleAccum += elapsed * this.beeper;
+    while (this.accumTime >= period) {
+      const beeperLevel = this.sampleAccum / this.accumTime;
+      this.accumTime -= period;
+      this.sampleAccum -= beeperLevel * period;
+      const ayLevel = this.is128 ? this.ay.step(period / 2) : 0;
+      if (this.onSample) this.onSample((beeperLevel * 2 - 1) * 0.55 + ayLevel * 0.45);
+    }
   }
 
   // --- rendering -------------------------------------------------------

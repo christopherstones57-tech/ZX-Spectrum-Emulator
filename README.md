@@ -13,13 +13,18 @@ has no BASIC and loads no tapes.
 BASIC commands and cassette loading need a ROM with BASIC in it, which is not
 included. Import your own:
 
-1. **MENU → Boot ROMs → 48K ROM** and pick a 16 KB `48.rom`. A 48 BASIC of
-   your own works as well — a modified one, a translated one, or one whose
-   messages were taken out: it is typed at once it has booted, and whether it
-   took `LOAD ""` is read back off its edit line.
-2. For the 128, pick a 32 KB ROM (the file holds the 128 editor ROM and the 48
-   BASIC ROM) with **Import 128K ROM**. A single 16 KB 128 editor ROM also
-   works.
+1. **MENU → Boot ROMs → ROM 1 · 48 BASIC** and pick a 16 KB `48.rom` — the
+   ROM the 48K runs, and the 128's second chip. A 48 BASIC of your own works as
+   well — a modified one, a translated one, or one whose messages were taken out:
+   it is typed at once it has booted, and whether it took `LOAD ""` is read back
+   off its edit line.
+2. A 128 takes **two** 16 KB ROMs, and each has its own slot there: **ROM 0 · 128
+   editor** is its editor and menu, and **ROM 1 · 48 BASIC** is the image a 48K
+   runs, which both machines share. The free set comes as two files — pick both at
+   once and each goes in its own slot — or pick one 32 KB file that holds the
+   pair, ROM 0 first. An image goes in the slot its own words say it is, or its
+   name where they do not, so the two can be picked in either order, from either
+   IMPORT.
 3. Both images are kept in IndexedDB on this device, so they are only imported
    once. **UNLOAD BOOT ROMS** in the same panel removes them again and puts the
    emulator back to its built-in ROM, ready for a different set.
@@ -119,6 +124,26 @@ save states.
   half the fitted size up to three times it. While it is zoomed in, drag the
   picture itself to follow the action. Every game starts fitted again, so a picture
   left zoomed never hides the next one.
+
+## Reporting a stutter or a sound that stops
+
+**MENU → Debug → DEBUG REPORT** takes the numbers the emulator keeps — how often
+animation frames arrive and what each one costs, how many machine frames run in a
+second, and what the sound card is given against what the machine makes — and
+shows them in the menu. **COPY REPORT** puts the same text on the clipboard,
+ready to paste where it can be read; where the clipboard is refused, the text is
+left selected in the box for a long press. The report is taken while the game
+runs, so it is taken at the moment the game stutters or goes quiet.
+
+Two of its lines say which part is behind it. Frames well under 50 a second, or a
+loop costing more than a frame: the phone is the limit, and the music goes with
+the samples the machine does not get to make. Frames at 50 a second with the music
+stopped: the game itself stopped writing the AY sound chip, and the channel
+registers the report lists say with which write it did — a 48K has no AY at all,
+so its tune is the beeper's flips a second, and none of them is a tune that has
+stopped. The sound card's own lines are what is heard through it: samples missing
+with the queue short is a sound that broke up in the card, and the cushion it is
+kept ahead by is what stops a pull of samples finding it empty.
 
 ## What is emulated
 

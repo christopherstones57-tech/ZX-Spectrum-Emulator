@@ -27,10 +27,14 @@ export class AY {
     this.envHold = false;
     this.envStarted = false;
     this.out = 0;
+    // How often the chip has been written: the debug report says whether a tune
+    // that went quiet stopped being written at all.
+    this.writes = 0;
   }
 
   write(isData, v) {
     v &= 0xff;
+    this.writes++;
     if (isData) {
       const r = this.selected;
       this.regs[r] = v;
@@ -159,7 +163,8 @@ export class AY {
       envDir: this.envDir,
       envHold: this.envHold,
       envStarted: this.envStarted,
-      out: this.out
+      out: this.out,
+      writes: this.writes
     };
   }
 
@@ -179,5 +184,6 @@ export class AY {
     this.envHold = s.envHold;
     this.envStarted = s.envStarted;
     this.out = s.out || 0;
+    this.writes = s.writes || 0;
   }
 }

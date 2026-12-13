@@ -1,6 +1,13 @@
 // Audio output. The machine writes samples into a ring buffer; a
 // ScriptProcessorNode drains it, so emulation speed and audio stay decoupled.
 
+// The card pulls its samples in blocks of 1,024 — about 21 ms apart — and the
+// machine hands them over a frame at a time, so a queue left empty is a pull it
+// cannot fill, which is heard as a crack in the sound. The queue is given this
+// cushion of silence when the graph starts, and again whenever it is emptied, so
+// a pull always finds every sample it asks for, however late the last frame was.
+const CUSHION_MS = 80;
+
 export class AudioOutput {
   constructor() {
     this.ctx = null;
@@ -11,11 +18,26 @@ export class AudioOutput {
     this.readPos = 0;
     this.volume = 0.8;
     this.muted = false;
+    // How much silence the queue is kept ahead by, which the report shows.
+    this.cushionMs = CUSHION_MS;
     // Filters: a DC blocker and a gentle top-end roll-off, as a real
     // Spectrum's beeper sounds through a small speaker.
     this.dcX = 0;
     this.dcY = 0;
     this.lp = 0;
+    // What the debug report reads: how often the graph pulled samples, how many
+    // it had to leave empty, how many were dropped to catch up, whether the
+    // queue ran out, and the longest gap between two pulls — which is how long
+    // the page was held up, and a gap longer than the queue is heard as one.
+    this.stats = {
+      pumps: 0,
+      missing: 0,
+      dropped: 0,
+      gapMax: 0,
+      lastPump: 0,
+      low: Infinity,
+      high: 0
+    };
   }
 
   get sampleRate() {
@@ -52,6 +74,7 @@ export class AudioOutput {
       this.ring = new Float32Array(Math.max(48000, this.ctx.sampleRate) * 2);
       this.writePos = 0;
       this.readPos = 0;
+      this.prime();
     }
     if (this.ctx.state === 'suspended') {
       try { await this.ctx.resume(); } catch (e) { /* ignore */ }
@@ -92,24 +115,59 @@ export class AudioOutput {
     return (this.writePos - this.readPos + len) % len;
   }
 
+  // The number of samples the queue is kept ahead by, which the machine's own
+  // clock is nudged to hold.
+  cushionSamples() {
+    return Math.round(this.sampleRate * this.cushionMs / 1000);
+  }
+
+  // Keep the queue a cushion of silence ahead of the card: a pull that finds the
+  // queue empty is a crack in the sound, and the machine fills it a frame at a
+  // time, which is more than one pull's worth and less than two.
+  prime() {
+    const ring = this.ring;
+    if (!ring || !ring.length) return;
+    const cushion = this.cushionSamples();
+    const add = Math.min(cushion - this.buffered(), ring.length - 1);
+    for (let i = 0; i < add; i++) {
+      ring[this.writePos] = 0;
+      this.writePos = (this.writePos + 1) % ring.length;
+    }
+  }
+
   // Drop the oldest samples while more than `max` are queued: sound that is
   // seconds behind the picture is worse than a sample dropped here and there.
   trim(max) {
     const len = this.ring.length;
     const avail = this.buffered();
     if (avail <= max) return;
-    this.readPos = (this.readPos + Math.ceil(avail - max)) % len;
+    const drop = Math.ceil(avail - max);
+    this.readPos = (this.readPos + drop) % len;
+    this.stats.dropped += drop;
   }
 
+  // What was queued is dropped, and the cushion is put back: what the machine
+  // makes from now on is what is heard, a cushion of silence ahead of it.
   flush() {
     this.readPos = this.writePos;
     this.dcX = 0; this.dcY = 0; this.lp = 0;
+    this.prime();
   }
 
   pump(out) {
+    const stats = this.stats;
+    const now = performance.now();
+    if (stats.lastPump) {
+      const gap = now - stats.lastPump;
+      if (gap > stats.gapMax) stats.gapMax = gap;
+    }
+    stats.lastPump = now;
+    stats.pumps++;
     const ring = this.ring;
     const len = ring.length;
     let avail = this.buffered();
+    if (avail < stats.low) stats.low = avail;
+    if (avail > stats.high) stats.high = avail;
     const last = avail > 0 ? ring[(this.writePos - 1 + len) % len] : 0;
     for (let i = 0; i < out.length; i++) {
       if (avail > 0) {
@@ -118,6 +176,7 @@ export class AudioOutput {
         avail--;
       } else {
         out[i] = last * 0.9; // underrun: fade out rather than click
+        stats.missing++;
       }
     }
   }

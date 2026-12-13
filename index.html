@@ -97,19 +97,24 @@
   <section class="panel">
     <h2>Boot ROMs</h2>
     <div class="rom-row">
-      <span class="rom-name">48K ROM</span>
+      <span class="rom-name">ROM 1 · 48 BASIC</span>
       <span id="rom48-status" class="rom-status">built-in</span>
       <button class="chip" data-import="rom48">IMPORT</button>
     </div>
     <div class="rom-row">
-      <span class="rom-name">128K ROM</span>
+      <span class="rom-name">ROM 0 · 128 editor</span>
       <span id="rom128-status" class="rom-status">built-in</span>
       <button class="chip" data-import="rom128">IMPORT</button>
     </div>
     <div class="row-btns">
       <button class="chip accent hidden" id="btn-unload-roms">UNLOAD BOOT ROMS</button>
     </div>
-    <p class="hint">The built-in boot ROM runs until you import your own: 16 KB for the 48K, 32 KB for the 128K (the 32 KB file holds both ROMs). Basic and tape loading need a Sinclair ROM. Imported images are kept on this device.</p>
+    <p class="hint">A 128K holds two 16 KB ROMs and each has its own slot here:
+      <b>ROM 0</b> is its editor and menu, and <b>ROM 1</b> is 48 BASIC, the same
+      image a 48K runs on its own. The free set comes as two files — pick both at
+      once and each goes in its own slot — or pick one 32 KB file that holds both,
+      ROM 0 first. Basic and tape loading need a Sinclair ROM. Imported images are
+      kept on this device.</p>
   </section>
 
   <section class="panel">
@@ -185,6 +190,20 @@
     </label>
   </section>
 
+  <section class="panel">
+    <h2>Debug</h2>
+    <div class="row-btns">
+      <button class="chip" id="btn-debug">DEBUG REPORT</button>
+      <button class="chip accent" id="btn-copy-report">COPY REPORT</button>
+    </div>
+    <pre id="debug-report" class="report hidden"></pre>
+    <p class="hint">A game that stutters or a tune that stops says nothing in the
+      picture: the report says how many animation frames arrive, what each one
+      costs and what the sound card is given. <b>COPY REPORT</b> puts it on the
+      clipboard, ready to paste where it can be read, and the box itself can be
+      selected and copied by hand.</p>
+  </section>
+
   <p class="footnote">Z80 core, ULA, AY-3-8912 and tape loading emulated. The built-in boot ROM is this emulator's own; Sinclair ROMs are not included.</p>
 </aside>
 
@@ -194,8 +213,10 @@
      .tap, .tzx, .sna or .z80 is a type it does not know, so an accept list of
      those names greys every game out in the Files picker. The names are checked
      in the code instead, and a file that is not a game is refused there. -->
-<input id="file-rom48" type="file" hidden>
-<input id="file-rom128" type="file" hidden>
+<!-- A ROM pick takes two files at once, since a 128K's set comes as two 16 KB
+     images and each has its own slot; one 32 KB file fills both. -->
+<input id="file-rom48" type="file" multiple hidden>
+<input id="file-rom128" type="file" multiple hidden>
 <input id="file-game" type="file" hidden>
 <!-- Multiple files on every device; a folder on a desktop browser, which lets
      a whole collection go in at once. iOS ignores webkitdirectory and shows the

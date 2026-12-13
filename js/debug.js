@@ -1,0 +1,288 @@
+// Debug report: what the animation frames, the machine and the sound card did
+// over the last seconds, as one text that leaves the phone.
+//
+// A game that stutters or a tune that stops of its own says nothing on a phone's
+// screen, and the machine cannot be watched from inside it: the numbers say which
+// part is behind it — animation frames that do not arrive, a frame that costs too
+// much, or a sound card asking for samples the machine is not making.
+
+// The last few seconds of animation frames, at 60 a second.
+const RING = 300;
+// A gap that costs the machine a frame at 50 Hz, and one that reads as a jump.
+const SLOW_MS = 25;
+const BAD_MS = 50;
+
+export class DebugLog {
+  constructor() {
+    // A stutter is what the animation frames do: how often one arrives, how
+    // long it waited and what it cost, kept over the last few hundred of them.
+    this.rafMs = [];
+    this.loopMs = [];
+    this.longTasks = 0;
+    this.longestTask = 0;
+    this.observer = null;
+    this.reset();
+    // A long task is one piece of work that held the page for more than 50 ms,
+    // the sound card included: it is the stutter the eye sees as a frozen
+    // picture and the ear hears as a gap.
+    try {
+      if (typeof PerformanceObserver === 'function') {
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            this.longTasks++;
+            if (entry.duration > this.longestTask) this.longestTask = entry.duration;
+          }
+        });
+        observer.observe({ entryTypes: ['longtask'] });
+        this.observer = observer;
+      }
+    } catch (err) {
+      // A browser that reports no long tasks says the same in the loop costs.
+      this.observer = null;
+    }
+  }
+
+  reset() {
+    this.rafMs.length = 0;
+    this.loopMs.length = 0;
+    this.ticks = 0;
+    this.frames = 0;
+    this.warps = 0;
+    this.drawn = 0;
+    this.same = 0;
+    this.hiddenTicks = 0;
+    this.behind = 0;
+    this.jumped = 0;
+    this.empty = 0;
+    this.watchTicks = 0;
+    this.lastNow = 0;
+    this.firstNow = 0;
+    this.since = performance.now();
+  }
+
+  // One animation frame: the gap it waited for, what it cost, and what the
+  // machine did in it.
+  record(now, busy, frames, warped, drawn, hidden, behind) {
+    const gap = this.lastNow && this.firstNow ? now - this.lastNow : 0;
+    if (!this.firstNow) this.firstNow = now;
+    this.lastNow = now;
+    this.ticks++;
+    this.frames += frames;
+    if (warped) this.warps++;
+    if (drawn) this.drawn++;
+    else if (frames) this.same++;
+    if (hidden) this.hiddenTicks++;
+    if (behind) this.behind++;
+    // Two machine frames in one animation frame move the player twice at once,
+    // which is the jump a game's walk is seen to make.
+    if (frames > 1) this.jumped += frames - 1;
+    // A tick that runs no frame leaves the picture as it was: the eye sees the
+    // same picture twice, which is what judder is made of on a 60 Hz screen.
+    if (!frames) this.empty++;
+    if (gap > 0) push(this.rafMs, gap);
+    push(this.loopMs, busy);
+  }
+
+  // The timer that stands in for animation frames while iOS has stopped sending
+  // them: the picture then only changes when it fires.
+  watch() {
+    this.watchTicks++;
+  }
+
+  // No animation frame is being handled — the machine is paused or not running
+  // yet — so the next gap is not a wait for one and would read as a stall.
+  idle() {
+    this.lastNow = 0;
+  }
+}
+
+function push(list, value) {
+  list.push(value);
+  if (list.length > RING) list.shift();
+}
+
+// --- the report -------------------------------------------------------
+export function buildReport(state) {
+  const { debug, machine, audio, settings, roms, samples, paused, hidden } = state;
+  const now = performance.now();
+  const elapsed = Math.max(0.001, (now - debug.since) / 1000);
+  const playSec = Math.max(0.001, (debug.lastNow - debug.firstNow) / 1000);
+  const raf = statsOf(debug.rafMs);
+  const loop = statsOf(debug.loopMs);
+  const card = audio.stats;
+  const out = [];
+  const line = (text) => out.push(text);
+
+  line('ZX Spectrum — debug report');
+  line(stamp(new Date()) + ' · ' + elapsed.toFixed(1) + ' s of play'
+    + (paused ? ' · paused' : '') + (hidden ? ' · page hidden' : ''));
+  line('');
+  line('DEVICE');
+  line('  ' + deviceLine());
+  line('');
+  line('MACHINE');
+  line('  ' + machineLine(machine, roms, settings));
+  line('  ' + tapeLine(machine.tape));
+  line('');
+  line('ANIMATION FRAMES');
+  if (raf.n) {
+    line('  ' + (debug.ticks / playSec).toFixed(1) + '/s · every ' + f1(raf.mean)
+      + ' ms, 95% within ' + f1(raf.p95) + ', longest ' + f1(raf.max)
+      + ' · ' + over(debug.rafMs, SLOW_MS) + ' over ' + SLOW_MS + ' ms, '
+      + over(debug.rafMs, BAD_MS) + ' over ' + BAD_MS + ' ms');
+    line('  loop cost ' + f1(loop.mean) + ' ms, 95% within ' + f1(loop.p95)
+      + ', longest ' + f1(loop.max) + ' · long tasks ' + debug.longTasks
+      + ', longest ' + Math.round(debug.longestTask) + ' ms');
+  } else {
+    line('  no animation frame yet');
+  }
+  line('  ' + debug.ticks + ' ticks in ' + playSec.toFixed(1) + ' s · machine frames '
+    + debug.frames + ' (' + (debug.frames / playSec).toFixed(1) + '/s) · empty ticks '
+    + debug.empty + ' (' + share(debug.empty, debug.ticks) + '%)');
+  line('  drawn ' + debug.drawn + ' · picture unchanged ' + debug.same
+    + ' · behind the clock ' + debug.behind + ' · steps of two frames ' + debug.jumped
+    + ' · warped ' + debug.warps + ' · while the menu was open ' + debug.hiddenTicks);
+  line('  timer ticks ' + debug.watchTicks
+    + ' — used only while animation frames are stopped');
+  line('');
+  line('SOUND');
+  line('  card ' + cardLine(audio, card));
+  line('  pulls ' + card.pumps + ' · longest gap ' + Math.round(card.gapMax)
+    + ' ms · missing ' + card.missing + ' samples · dropped ' + card.dropped);
+  const rate = sampleRate(samples, now);
+  line('  the machine makes ' + (rate ? Math.round(rate) : '-') + ' samples/s · the card asks for '
+    + (audio.ctx ? audio.ctx.sampleRate : 48000) + '/s');
+  line('  ' + ayLine(machine.ay, elapsed));
+  line('  beeper ' + machine.beeper + ' · ' + Math.round((machine.beeperFlips || 0) / elapsed)
+    + ' flips/s, which is a 48K game\'s tune · border ' + machine.border);
+  line('');
+  line('WHAT IT MEANS');
+  line('  frames well under 50/s, or a long loop cost: the phone is the limit,');
+  line('  and the sound stops with the samples it does not get.');
+  line('  frames at 50/s and a cheap loop with the music stopped: the game');
+  line('  itself stopped writing the AY, and the registers above say how. A 48K');
+  line('  has no AY at all: its tune is the beeper flips above, and none of');
+  line('  them is a game that has stopped playing.');
+  line('  samples missing with a queue that ran short: the sound broke up in');
+  line('  the card, which is the cushion or the phone and not the game.');
+  line('  steps of two frames: two game frames were shown in one, which is a');
+  line('  walk that jumps rather than a game that stutters.');
+  return out.join('\n');
+}
+
+function statsOf(list) {
+  if (!list.length) return { n: 0, mean: 0, p95: 0, max: 0 };
+  const sorted = list.slice().sort((a, b) => a - b);
+  let total = 0;
+  for (const v of sorted) total += v;
+  return {
+    n: sorted.length,
+    mean: total / sorted.length,
+    p95: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+    max: sorted[sorted.length - 1]
+  };
+}
+
+function over(list, limit) {
+  let n = 0;
+  for (const v of list) if (v > limit) n++;
+  return n;
+}
+
+function share(part, whole) {
+  return whole ? Math.round(part * 100 / whole) : 0;
+}
+
+function f1(v) {
+  return (Math.round(v * 10) / 10).toFixed(1);
+}
+
+function stamp(date) {
+  const pad = (v) => (v < 10 ? '0' : '') + v;
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+    + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+}
+
+function hex(v, digits) {
+  const s = (v >>> 0).toString(16).toUpperCase();
+  return ('00000000' + s).slice(-digits);
+}
+
+function deviceLine() {
+  const screen = window.screen || {};
+  const width = screen.width || window.innerWidth;
+  const height = screen.height || window.innerHeight;
+  const dpr = Math.round((window.devicePixelRatio || 1) * 100) / 100;
+  const cores = navigator.hardwareConcurrency || 0;
+  return width + 'x' + height + ' at ' + dpr + 'x · '
+    + (cores ? cores + ' cores · ' : '') + (navigator.userAgent || 'no user agent');
+}
+
+function machineLine(machine, roms, settings) {
+  const parts = [];
+  parts.push(machine.is128 ? '128K' : '48K');
+  parts.push('ROMs ' + (roms.rom48 && roms.rom128 ? '48K and 128K imported'
+    : roms.rom48 ? '48K imported'
+      : roms.rom128 ? '128K imported' : 'built-in'));
+  parts.push('PC ' + hex(machine.z80.pc, 4));
+  parts.push('frame ' + machine.frameCount);
+  parts.push('sample rate ' + machine.sampleRate + ' Hz, ' + f1(machine.tsPerSample) + ' T-states a sample');
+  if (machine.loopAt >= 0) parts.push('sitting in a loop at ' + hex(machine.loopAt, 4));
+  if (machine.loading) parts.push('the ROM loader is running');
+  else if (machine.tapeWanted) parts.push('the ROM loader wants a tape');
+  if (machine.is128) {
+    // Which of the two ROMs is in the first slot, and which RAM bank and screen
+    // the machine has paged: a 128 that falls back to 48 BASIC says so here.
+    const rom = machine.pages[0];
+    const chip = rom === machine.rom128 ? 'ROM 0'
+      : rom === machine.rom48 ? 'ROM 1' : 'built-in';
+    parts.push(chip + ', page ' + hex(machine.ramBank, 1) + ', screen ' + machine.screenBank
+      + (machine.locked ? ', locked' : ''));
+  }
+  parts.push('volume ' + Math.round(settings.volume * 100) + '%'
+    + (settings.scanlines ? ', scanlines' : '') + (settings.crop ? ', border hidden' : ''));
+  return parts.join(' · ');
+}
+
+function tapeLine(tape) {
+  if (!tape || !tape.inserted) return 'tape none';
+  const size = Math.max(1, Math.round((tape.size || 0) / 1024)) + ' KB';
+  return 'tape ' + tape.name + ' · ' + tape.format + ' · ' + size + ' · '
+    + (tape.playing ? 'playing at ' + Math.round(tape.progress() * 100) + '%' : 'stopped');
+}
+
+function cardLine(audio, stats) {
+  if (!audio.ctx) return 'not started — nothing has been played yet';
+  const rate = audio.sampleRate;
+  const low = stats.low === Infinity ? 0 : stats.low;
+  return audio.ctx.state + ' · ' + rate + ' Hz · queued '
+    + Math.round(audio.buffered() * 1000 / rate) + ' ms (low '
+    + Math.round(low * 1000 / rate) + ', high ' + Math.round(stats.high * 1000 / rate) + ')'
+    + ' · cushion ' + Math.round(audio.cushionMs || 0) + ' ms';
+}
+
+// How many samples a second the machine is making: fewer than the card asks for
+// is a queue that drains, and that is a tune that stops.
+function sampleRate(samples, now) {
+  if (!samples || !samples.since || !samples.count) return 0;
+  const span = (now - samples.since) / 1000;
+  return span > 0.5 ? samples.count / span : 0;
+}
+
+// The AY as the game left it: the period and volume of each channel, the mixer
+// and the envelope, and how often it was written — a tune that stops has either
+// stopped being written or been silenced in these registers.
+function ayLine(ay, elapsed) {
+  const r = ay.regs;
+  const channels = [];
+  for (let c = 0; c < 3; c++) {
+    const period = (r[c * 2] | (r[c * 2 + 1] << 8)) & 0x0fff;
+    const vol = r[8 + c];
+    channels.push(hex(period, 3) + '/' + (vol & 0x0f) + ((vol & 0x10) ? 'E' : ''));
+  }
+  return 'AY writes ' + Math.round((ay.writes || 0) / elapsed) + '/s ('
+    + (ay.writes || 0) + ' since reset) · channels ' + channels.join(' ')
+    + ' (period/volume) · mixer ' + hex(r[7], 2)
+    + ' · envelope ' + hex(r[13], 2) + '/' + hex(r[11] | (r[12] << 8), 4)
+    + ' · selected ' + (ay.selected & 0x0f);
+}

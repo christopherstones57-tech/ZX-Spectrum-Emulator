@@ -692,7 +692,7 @@ body.kb-open .key .sym { font-size: 8px; }
   padding: 6px 0;
 }
 
-.rom-name { flex: 0 0 88px; font-size: 12px; }
+.rom-name { flex: 0 0 112px; font-size: 12px; }
 .rom-status { flex: 1 1 auto; font-size: 11px; color: var(--dim); }
 .rom-status.ok { color: #7fe0b4; }
 
@@ -736,6 +736,31 @@ body.kb-open .key .sym { font-size: 8px; }
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* The debug report is read line by line on a phone and copied out of it: a
+   fixed-pitch face, its own scroll, and text the browser may select. */
+.report {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 8px;
+  background: #10101a;
+  border: 1px solid #23232f;
+  color: #c8c8dc;
+  font-family: ui-monospace, Menlo, Courier, monospace;
+  font-size: 10.5px;
+  line-height: 1.45;
+  /* A phone's drawer is narrower than the report's longest line, so a line is
+     wrapped rather than cut off at its edge: what it says is read there. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .state-item {
