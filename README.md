@@ -39,17 +39,22 @@ included. Import your own:
    tape all come from the real ROM's loading routine. While that routine is
    running the machine goes as fast as the phone allows, so a load that took a
    minute in 1982 takes a second or two, with the loading stripes on the screen.
-   A 48K game asks `LOAD ""` (the ROM's own command); on a 128 the startup
-   menu's Tape Loader is used. **RESET MACHINE** does the same with the tape
-   that is already in the machine: it resets, types the load and starts the
-   tape. A machine with no BASIC ROM is not typed at — the emulator says which
-   ROM to import instead of leaving the keys on its screen as other characters.
-3. On a 128, 48K games need 48 BASIC: pick it from the machine's menu with
-   the on-screen keyboard. The menu opens with its top bar, Tape Loader,
-   highlighted, so it is three cursor downs to 48 BASIC, then ENTER. AGD 4.x and
-   the other programs written for the 128 itself need 128 BASIC instead: the top
-   bar and its Tape Loader load them in 128 BASIC, and such a program cannot
-   load in 48 BASIC at all, since its parts live in the other RAM banks.
+   A 48K game asks `LOAD ""` (the ROM's own command); on a 128 the menu's
+   **48 BASIC** bar is picked and `LOAD ""` is typed at that editor, since a 48K
+   game cannot run in 128 BASIC. A tape made for the 128 itself — one whose name
+   says AGD — is loaded by the menu's **Tape Loader** bar instead.
+   **RESET MACHINE** does the same with the tape that is already in the machine:
+   it resets, types the load and starts the tape. A machine with no BASIC ROM is
+   not typed at — the emulator says which ROM to import instead of leaving the
+   keys on its screen as other characters.
+3. The bar a 128's menu picks is read back off the highlight the menu draws, so
+   a key the ROM drops while it is still drawing the menu cannot leave the
+   highlight on the bar below — the Tape Tester, whose own program is not a load
+   at all. For a 48K game the machine then comes up at 48 BASIC's edit line,
+   where `LOAD ""` is typed; for an AGD tape the Tape Loader is the load itself.
+   AGD 4.x and the other programs written for the 128 itself need 128 BASIC:
+   the top bar and its Tape Loader load them in 128 BASIC, and such a program
+   cannot load in 48 BASIC at all, since its parts live in the other RAM banks.
 4. When the game has loaded, **SAVE STATE** stores the whole machine — RAM, CPU,
    ROMs, AY, tape position — so it can be resumed instantly from
    **MENU → Save states**.

@@ -613,6 +613,11 @@ function tapHeaderName(bytes) {
   return name.trim();
 }
 
+// A tape that holds a program written for the 128 itself — a game maker's own —
+// runs in 128 BASIC, and every other tape is a 48K game's, whose program runs in
+// 48 BASIC: on a 128 the two are picked from different bars of its menu.
+let tape128 = false;
+
 async function playGame(name, bytes) {
   // A game starts fitted: a picture left zoomed from the last one would hide
   // most of the new game.
@@ -648,8 +653,12 @@ async function playGame(name, bytes) {
     toast('Tape inserted — loading as it did from cassette');
     // A game maker's own editor — AGD's — is typed at as much as played: its
     // keys are put up under the picture as soon as it is loaded, and stay there.
+    // Its program, and the other programs written for the 128 itself, run in 128
+    // BASIC; a tape that says nothing of the kind is a 48K game's, and 48 BASIC
+    // is what loads it on a 128.
     const header = ext === 'tap' ? tapHeaderName(bytes) : '';
-    if (/agd/i.test(name) || /agd/i.test(header)) showKeyboard(true);
+    tape128 = /agd/i.test(name) || /agd/i.test(header);
+    if (tape128) showKeyboard(true);
     autoLoadTape();
     return;
   }
@@ -1140,6 +1149,48 @@ function typeLoad(ready) {
   typeCommand(0);
 }
 
+// Which bar of the 128's menu has its highlight, and which is the top bar: the
+// bar picked is the one bar in the box drawn in bright cyan, while the others are
+// bright white. A ROM that is still drawing the menu drops a key now and then, so
+// the highlight is read off the screen rather than counted in key presses.
+function menuBarRow() {
+  const scr = machine.screenRam();
+  let picked = -1;
+  let top = -1;
+  for (let row = 0; row < 24; row++) {
+    const attr = scr[0x1800 + row * 32 + 12];
+    if (attr === 0x68) picked = row;
+    if (top < 0 && (attr === 0x68 || attr === 0x78)) top = row;
+  }
+  return { picked, top };
+}
+
+// The 128's menu is picked with its cursor keys, and a key the ROM drops leaves
+// the highlight a bar away from the one aimed at. The keys are pressed until the
+// highlight is on the bar it is aimed at, which is read off the screen, and only
+// then is the ENTER pressed.
+function pickMenuBar(bar, done) {
+  let tries = 0;
+  const step = () => {
+    const rows = menuBarRow();
+    if (rows.picked < 0) {
+      // A menu drawn another way has no highlight to read, so the keys are
+      // pressed as they were: a whole turn of the five bars, then the ENTER.
+      const picks = [];
+      for (let i = 0; i < 5; i++) picks.push(['caps', '7']);
+      picks.push(['enter']);
+      startTyping(picks, () => done(bar === 0));
+      return;
+    }
+    const target = rows.top + bar;
+    if (rows.picked === target) { startTyping([['enter']], () => done(true)); return; }
+    if (++tries > 12) { done(false); return; }
+    const key = rows.picked < target ? ['caps', '6'] : ['caps', '7'];
+    startTyping([key], () => afterFrames(2, step));
+  };
+  step();
+}
+
 // The command is typed, checked on the edit line, and typed again over a line
 // that is cleared first when the editor dropped a key: a key that lands while
 // the editor is busy with the last character is lost, and the line then holds
@@ -1150,15 +1201,29 @@ function typeCommand(attempt) {
   // that ask for a load are 48 BASIC's: typing the letters there gives the
   // keywords those letters stand for, DIM among them, instead of LOAD "".
   const kind = runningRomKind();
-  // The 128's menu opens on its Tape Loader bar, and picking that bar is the
-  // load: the ROM's own loader then asks the tape for the program. Five cursor
-  // ups wrap round the menu's five bars, so the highlight is back on the top
-  // one — the Tape Loader — wherever it was left.
+  // The 128's menu opens on its Tape Loader bar, and the bar that is picked is
+  // the one the tape's program runs in: Tape Loader for a program written for
+  // the 128 itself, and 48 BASIC — three bars down — for a 48K game's, which
+  // cannot run in 128 BASIC at all.
   if (kind === '128' && menuOnScreen()) {
-    const picks = [];
-    for (let i = 0; i < 5; i++) picks.push(['caps', '7']);
-    picks.push(['enter']);
-    startTyping(picks, startTape);
+    machine.tape.rewind();
+    pickMenuBar(tape128 ? 0 : 3, (picked) => {
+      if (!picked) {
+        toast('The 128 menu did not take the cursor keys — pick the bar by hand');
+        return;
+      }
+      if (tape128) {
+        // Tape Loader is the load itself: its ROM asks the tape for the program.
+        toast('Tape Loader picked — the tape loads in 128 BASIC');
+        updateTapeUI();
+        return;
+      }
+      // 48 BASIC is only the ROM that is picked: the machine comes up at its
+      // own edit line, where LOAD "" is typed as a 48K's ROM takes it, and the
+      // tape then starts.
+      toast('48 BASIC picked — a 48K game runs in it');
+      waitForPrompt(typeLoad);
+    });
     return;
   }
   const editor128 = kind === '128';
