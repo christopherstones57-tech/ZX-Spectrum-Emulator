@@ -805,7 +805,9 @@ check('The machine notes the ports a program reads', () => {
 });
 
 // --- report ---------------------------------------------------------------
-function report() {
+// The same checks are taken by the page and by the emulator's own menu: what is
+// reported is one text, and the page also paints it when it is there.
+export function selfTestReport() {
   const passed = results.filter((r) => r.pass).length;
   const total = results.length;
   const lines = [];
@@ -815,20 +817,20 @@ function report() {
   for (const r of results) {
     lines.push((r.pass ? 'PASS  ' : 'FAIL  ') + r.name + (r.pass ? '' : '  — ' + r.detail));
   }
-  const text = lines.join('\n');
-  const pre = document.getElementById('out');
-  pre.textContent = text;
-  pre.className = passed === total ? 'ok' : 'bad';
   window.__selftest = { passed, total, results };
-  return text;
+  return lines.join('\n');
 }
 
-// Run everything after the page has loaded so the failure text is visible.
+// The page shows the report itself; the emulator's menu has no such element and
+// asks for the same text with a tap.
 setTimeout(() => {
+  const pre = document.getElementById('out');
+  if (!pre) return;
   try {
-    report();
+    const text = selfTestReport();
+    pre.textContent = text;
+    pre.className = results.every((r) => r.pass) ? 'ok' : 'bad';
   } catch (err) {
-    const pre = document.getElementById('out');
     pre.textContent = 'The self test did not run: ' + (err && err.message ? err.message : err);
     pre.className = 'bad';
   }

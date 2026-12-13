@@ -141,7 +141,10 @@ second, and what the sound card is given against what the machine makes — and
 shows them in the menu. **COPY REPORT** puts the same text on the clipboard,
 ready to paste where it can be read; where the clipboard is refused, the text is
 left selected in the box for a long press. The report is taken while the game
-runs, so it is taken at the moment the game stutters or goes quiet.
+runs, so it is taken at the moment the game stutters or goes quiet. **SELF TEST**
+beside it runs the same 55 checks over the CPU, the ULA, the tape, the AY, the
+snapshots, the ROMs and the machine that `selftest.html` runs, and lists them in
+the same box — a machine that is stopped or wrong says so there.
 
 Two of its lines say which part is behind it. Frames well under 50 a second, or a
 loop costing more than a frame: the phone is the limit, and the music goes with

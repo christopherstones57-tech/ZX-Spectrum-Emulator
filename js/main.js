@@ -1988,6 +1988,19 @@ function bindUI() {
     showReport(text);
     copyReport(text);
   });
+  // The checks build machines of their own, so they are brought in on the tap:
+  // the emulator is not slowed at its start for a test nobody asked for, and the
+  // same 55 checks the page runs are what the menu lists.
+  $('btn-self-test').addEventListener('click', async () => {
+    showReport('Running the self test…');
+    try {
+      const { selfTestReport } = await import('./selftest.js');
+      showReport(selfTestReport());
+      toast('Self test finished');
+    } catch (err) {
+      showReport('The self test did not run: ' + (err && err.message ? err.message : err));
+    }
+  });
 
   $('btn-pause').addEventListener('click', () => {
     pausedByHide = false;
