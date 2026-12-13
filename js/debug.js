@@ -123,6 +123,10 @@ export function buildReport(state) {
   line('MACHINE');
   line('  ' + machineLine(machine, roms, settings));
   line('  ' + tapeLine(machine.tape));
+  // The program in memory, as the bytes it is made of: a program that reads as
+  // nonsense at its first line is a load that landed wrong, and these say
+  // whether its bytes arrived as the tape holds them.
+  line('  ' + programLine(machine));
   line('');
   line('ANIMATION FRAMES');
   if (raf.n) {
@@ -249,6 +253,17 @@ function tapeLine(tape) {
   const size = Math.max(1, Math.round((tape.size || 0) / 1024)) + ' KB';
   return 'tape ' + tape.name + ' · ' + tape.format + ' · ' + size + ' · '
     + (tape.playing ? 'playing at ' + Math.round(tape.progress() * 100) + '%' : 'stopped');
+}
+
+// The program in memory, as the first bytes it is made of: a program that reads
+// as nonsense at its first line is a load that landed wrong, and these say
+// whether its bytes arrived as the tape holds them.
+function programLine(machine) {
+  const prog = machine.read(0x5c53) | (machine.read(0x5c54) << 8);
+  if (prog < 0x5c00 || prog >= 0xff00) return 'program none';
+  let text = 'program at ' + hex(prog, 4) + ' ·';
+  for (let i = 0; i < 24; i++) text += ' ' + hex(machine.read(prog + i), 2);
+  return text;
 }
 
 function cardLine(audio, stats) {

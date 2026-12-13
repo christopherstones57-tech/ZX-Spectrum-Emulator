@@ -722,6 +722,16 @@ function afterSnapshot() {
 // A folder of games is imported once and kept in IndexedDB, so a game is loaded
 // by name from the library instead of through the Files app every time.
 const GAME_EXTS = ['tap', 'tzx', 'sna', 'z80'];
+// The games the emulator comes with, beside the page: a game's tape and the same
+// game as the two snapshot formats, and the game the emulator was built and tried
+// with. They are fetched and kept in the library, so the games do not have to be
+// passed through the Files app to be played.
+const SHIPPED_GAMES = [
+  'Tap/tutorial-game.tap',
+  'Tap/tutorial-game.sna',
+  'Tap/tutorial-game.z80',
+  'my-spectrum-game 4.tap'
+];
 // A long list is narrowed with the search box rather than scrolled: every row is
 // a few elements, and a phone redraws them on each letter typed.
 const LIBRARY_MAX_ROWS = 60;
@@ -937,6 +947,57 @@ async function importGames(files) {
   if (skipped) parts.push(skipped + ' not a game');
   if (failed) parts.push(failed + ' could not be stored');
   toast(parts.join(' · ') || 'Nothing imported');
+}
+
+// The games that come with the emulator are fetched from beside the page and kept
+// in the library, so they are picked from the list like any other: one that is
+// already there, by name and size, is replaced rather than doubled.
+async function importShippedGames() {
+  if (importing) { toast('Still importing the last folder'); return; }
+  let known = [];
+  try {
+    known = await store.listGames();
+  } catch (err) {
+    toast('The library needs IndexedDB, which this browser has not');
+    return;
+  }
+  const byName = new Map();
+  for (const g of known) byName.set(g.name + '|' + g.size, g);
+  importing = true;
+  let added = 0;
+  let replaced = 0;
+  let failed = 0;
+  const info = $('game-info');
+  for (let i = 0; i < SHIPPED_GAMES.length; i++) {
+    const path = SHIPPED_GAMES[i];
+    const name = path.split('/').pop();
+    info.textContent = 'Importing ' + (i + 1) + ' of ' + SHIPPED_GAMES.length + ' · ' + name;
+    try {
+      const res = await fetch(encodeURI(path));
+      if (!res.ok) throw new Error('not found');
+      const buf = await res.arrayBuffer();
+      const old = byName.get(name + '|' + buf.byteLength);
+      const meta = {
+        id: old ? old.id : 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        name,
+        ext: gameExt(name),
+        size: buf.byteLength,
+        date: Date.now()
+      };
+      await store.putGame(meta, buf);
+      byName.set(meta.name + '|' + meta.size, meta);
+      if (old) replaced++; else added++;
+    } catch (err) {
+      failed++;
+    }
+  }
+  importing = false;
+  await refreshGameList();
+  const parts = [];
+  if (added) parts.push(added + (added === 1 ? ' game' : ' games') + ' imported');
+  if (replaced) parts.push(replaced + ' replaced');
+  if (failed) parts.push(failed + ' could not be read');
+  toast(parts.join(' · ') || 'Nothing to import');
 }
 
 // ------------------------------------------------------- typing LOAD ""
@@ -1864,6 +1925,7 @@ function bindUI() {
 
   $('btn-import-games').addEventListener('click', () => $('file-games').click());
   $('btn-import-folder').addEventListener('click', () => $('file-games-folder').click());
+  $('btn-import-shipped').addEventListener('click', importShippedGames);
   $('btn-clear-games').addEventListener('click', clearLibrary);
   // The list is rebuilt for the search, and a letter typed at speed must not
   // rebuild it on every keystroke.

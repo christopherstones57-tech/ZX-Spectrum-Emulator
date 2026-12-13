@@ -82,7 +82,10 @@ once instead of picked out of the Files app every time.
    tape section does: a tape is inserted, the machine resets and the ROM loads it
    straight away, a snapshot is loaded straight in. **DELETE** removes one game,
    and the search box narrows a long list.
-4. **REMOVE ALL GAMES** empties the library — the whole folder was imported by
+4. **IMPORT SHIPPED GAMES** puts the four games that come with the emulator in
+   the library — the tutorial game's tape and its two snapshots, and the game the
+   emulator is built and tried with — so they are played without the Files app.
+5. **REMOVE ALL GAMES** empties the library — the whole folder was imported by
    mistake, say. It is offered only once the library holds something, and it asks
    for a second tap within a few seconds before anything is removed, since the
    games are only on this device.
