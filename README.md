@@ -28,8 +28,13 @@ need a ROM with BASIC in it. Import your own:
    name where they do not, so the two can be picked in either order, from either
    IMPORT.
 3. Both images are kept in IndexedDB on this device, so they are only imported
-   once. **UNLOAD BOOT ROMS** in the same panel removes them again and puts the
-   emulator back to a blank machine, ready for a different set.
+   once. That store belongs to the address the app is served from, so each copy
+   of it keeps its own: a ROM imported on the preview link reads **none
+   imported** on the published one, and on the GitHub Pages copy, and is imported
+   once on each. **MENU → Debug → DEBUG REPORT** says which ROMs the copy
+   running is given, so it tells which store that is. **UNLOAD BOOT ROMS** in the
+   same panel removes them again and puts the emulator back to a blank machine,
+   ready for a different set.
 
 ## Loading a game the way it loaded in 1982
 
@@ -93,7 +98,8 @@ once instead of picked out of the Files app every time.
    games are only on this device.
 
 The library is kept in IndexedDB on this device, beside the boot ROMs and the
-save states.
+save states, and like them under the address the app is served from: a copy on
+another link has a library and save states of its own.
 
 ## Controls
 
