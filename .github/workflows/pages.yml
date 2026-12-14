@@ -18,13 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Set up Pages
         uses: actions/configure-pages@v5
       - name: Upload the app
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: .
       - name: Deploy to Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
