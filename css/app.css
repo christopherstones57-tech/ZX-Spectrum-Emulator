@@ -1009,3 +1009,113 @@ body.kb-open .key .sym { font-size: 8px; }
    page around the app adds under the body — so it is hidden here rather than
    taken out of a file of the app's own. */
 freemilk-badge { display: none !important; }
+
+
+
+/* ---------------------------------------------------------------- splash */
+/* The app opens on the maker's name in letters of every colour, over a
+   starburst of gold, with the permission the boot ROMs are distributed under
+   beneath them. It is the first thing on a phone and covers everything under it,
+   so it stays until a key or a tap rather than for a time nobody can read it
+   in. */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: calc(22px + env(safe-area-inset-top)) 20px calc(22px + env(safe-area-inset-bottom));
+  text-align: center;
+  background: radial-gradient(circle at 50% 46%, #1a1308 0%, #0b0b12 58%, #050508 100%);
+  transition: opacity 0.45s ease;
+}
+
+#splash.gone { opacity: 0; pointer-events: none; }
+
+/* The starburst is a disc of rays turning slowly behind the words, brightest
+   at the middle and gone at its edge, which beats as gold does when it is held
+   up to the light. The disc is far wider than the phone, so the rays run past
+   every edge of it and only their middle is seen. */
+#splash .burst {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 150vmax;
+  height: 150vmax;
+  margin: -75vmax 0 0 -75vmax;
+  background: repeating-conic-gradient(from 0deg,
+    rgba(255, 198, 66, 0.55) 0deg 2.5deg,
+    rgba(255, 140, 20, 0.16) 2.5deg 5deg,
+    rgba(255, 198, 66, 0) 5deg 11deg);
+  -webkit-mask-image: radial-gradient(circle,
+    #000 0%, rgba(0, 0, 0, 0.7) 16%, rgba(0, 0, 0, 0.22) 36%, transparent 56%);
+  mask-image: radial-gradient(circle,
+    #000 0%, rgba(0, 0, 0, 0.7) 16%, rgba(0, 0, 0, 0.22) 36%, transparent 56%);
+  animation: burst-turn 34s linear infinite, burst-beat 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes burst-turn {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes burst-beat {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+/* The name is one gradient running across its letters — the ink colours of a
+   picture, red through blue to magenta and back — and it slides through them,
+   so the splash is alive rather than a still of one. The face is a hand-written
+   one where the phone has it, which is what makes the letters fancy; where it
+   has none, the system's own is used and the colour carries them alone. */
+#splash .title {
+  position: relative;
+  margin: 0;
+  font-family: "Snell Roundhand", "Savoye LET", "Bradley Hand", "Marker Felt", cursive;
+  font-size: clamp(30px, 10vw, 68px);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: 0.01em;
+  background: linear-gradient(100deg,
+    #ff4d5a, #ffa63d, #ffe14d, #5ce08a, #48d6ea, #7f8cff, #e07bff, #ff4d5a);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 12px rgba(255, 180, 60, 0.5));
+  animation: title-shine 11s linear infinite;
+}
+
+@keyframes title-shine {
+  to { background-position: 260% 0; }
+}
+
+#splash .note {
+  position: relative;
+  margin: 0;
+  max-width: 26ch;
+  font-size: clamp(13px, 3.8vw, 17px);
+  line-height: 1.5;
+  color: #f2e2c0;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+}
+
+#splash .go {
+  position: relative;
+  margin: 8px 0 0;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #b89a5e;
+  animation: go-beat 2.6s ease-in-out infinite;
+}
+
+@keyframes go-beat {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}

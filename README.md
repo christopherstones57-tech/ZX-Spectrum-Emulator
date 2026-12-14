@@ -5,6 +5,11 @@ portrait or landscape.
 
 ## Getting started
 
+The app opens on a splash: the maker's name in letters of every colour over a
+starburst of gold, and beneath it the note that Amstrad gave its permission in
+1999 to distribute the boot ROMs. The splash stays until a key or a tap, so it is
+read at any pace, and the key that clears it is not typed into the machine.
+
 The emulator brings no ROM of its own, so it opens blank — a black screen with a
 white border — and it stays blank until a Sinclair ROM is imported: no picture,
 no BASIC and no tape is read without one. Basic commands and cassette loading
