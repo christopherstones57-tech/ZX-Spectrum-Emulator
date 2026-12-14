@@ -999,3 +999,13 @@ body.kb-open .key .sym { font-size: 8px; }
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
+
+
+/* ------------------------------------------------------ the badge below it */
+/* The page the app is published on carries a pill of its own in the corner,
+   "Made with FreeMilk", which is fixed to the bottom right and takes the taps
+   there: on a phone it covers the corner of KEYBOARD, and in landscape the lower
+   edge of FIRE. It is not this app's — it is a <freemilk-badge> element the
+   page around the app adds under the body — so it is hidden here rather than
+   taken out of a file of the app's own. */
+freemilk-badge { display: none !important; }
