@@ -144,7 +144,7 @@ shows them in the menu. **COPY REPORT** puts the same text on the clipboard,
 ready to paste where it can be read; where the clipboard is refused, the text is
 left selected in the box for a long press. The report is taken while the game
 runs, so it is taken at the moment the game stutters or goes quiet. **SELF TEST**
-beside it runs the same 53 checks over the CPU, the ULA, the tape, the AY, the
+beside it runs the same 54 checks over the CPU, the ULA, the tape, the AY, the
 snapshots, the ROMs and the machine that `selftest.html` runs, and lists them in
 the same box — a machine that is stopped or wrong says so there.
 
@@ -182,5 +182,5 @@ or another app on the phone, which nothing is heard through until it is given ba
   border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 53 checks over the CPU, ULA, tape, AY, snapshots, ROMs and
+`selftest.html` runs 54 checks over the CPU, ULA, tape, AY, snapshots, ROMs and
 machine code, and reports pass or fail in the page.

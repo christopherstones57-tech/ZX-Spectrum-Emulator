@@ -77,17 +77,21 @@ export function loadSNA(machine, bytes) {
   if (!hasPaging && machine.is128) machine.forcePage(0x10);
 
   if (hasPaging) {
+    // The 48K map holds the banks that are paged at 0x4000, 0x8000 and 0xC000 —
+    // bank 5, bank 2 and the bank the paging byte names — and every bank the map
+    // does not hold follows it, in the order the format keeps them: from bank 0
+    // upwards. The paged bank may be 2 or 5 itself, and then the map holds a copy
+    // of that bank and the file carries six blocks rather than five.
     let pos = 27 + 49152 + 4;
-    const leftover = (pagedBank === 0) ? 1 : (pagedBank === 1 ? 0 : 1);
-    const banks = [3, 4, 6, 7, leftover];
-    if (machine.is128) {
-      for (const bank of banks) {
-        if (pos + 16384 > bytes.length) break;
-        if (bank !== pagedBank) {
-          machine.ramPages[bank].set(bytes.subarray(pos, pos + 16384));
-        }
-        pos += 16384;
-      }
+    const banks = [];
+    for (let bank = 0; bank < 8; bank++) {
+      if (bank === 5 || bank === 2 || bank === pagedBank) continue;
+      banks.push(bank);
+    }
+    for (const bank of banks) {
+      if (pos + 16384 > bytes.length) break;
+      machine.ramPages[bank].set(bytes.subarray(pos, pos + 16384));
+      pos += 16384;
     }
   }
 

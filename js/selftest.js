@@ -6,7 +6,7 @@ import { Tape } from './tape.js';
 import { AY } from './ay.js';
 import { Machine, romKind } from './machine.js';
 import { loadSequence } from './keys.js';
-import { loadZ80 } from './snapshot.js';
+import { loadSNA, loadZ80 } from './snapshot.js';
 
 const results = [];
 
@@ -647,6 +647,34 @@ check('A v2 .z80 snapshot loads its pages where they belong', () => {
   eq(m.read(0x8000), 0x11, 'the page at 0x8000');
   eq(m.read(0xc000), 0x22, 'the page at 0xC000');
   eq(m.z80.pc, 0x8000, 'PC');
+});
+
+// A 128K .sna keeps the banks the 48K map does not hold after it, and in the
+// order the format keeps them: from bank 0 upwards, with the paged bank left out.
+// A file read in another order leaves a game's own pictures — the sprites it
+// draws, its hero and its panel — in a bank it never looks at, so a level was
+// drawn with no hero in it at all.
+check('A 128K .sna loads the banks its map does not hold', () => {
+  const extra = [0, 1, 3, 4, 7];
+  const file = new Uint8Array(27 + 49152 + 4 + extra.length * 16384);
+  file[27] = 0x55;                             // bank 5, at 0x4000
+  file[27 + 16384] = 0x22;                     // bank 2, at 0x8000
+  file[27 + 32768] = 0x66;                     // the paged bank, at 0xC000
+  const base = 27 + 49152;
+  file[base] = 0x00; file[base + 1] = 0x80;     // PC = 0x8000
+  file[base + 2] = 0x16;                        // bank 6 paged, on 48 BASIC
+  extra.forEach((bank, at) => { file[base + 4 + at * 16384] = 0x10 | bank; });
+  const m = new Machine();
+  loadSNA(m, file);
+  eq(m.is128, true, 'a 128K machine');
+  eq(m.read(0x4000), 0x55, 'bank 5 at 0x4000');
+  eq(m.read(0x8000), 0x22, 'bank 2 at 0x8000');
+  eq(m.read(0xc000), 0x66, 'the paged bank at 0xC000');
+  for (const bank of extra) {
+    eq(m.ramPages[bank][0], 0x10 | bank, 'bank ' + bank);
+  }
+  eq(m.z80.pc, 0x8000, 'PC');
+  eq(m.romSel, 1, '48 BASIC is paged');
 });
 
 // A game restored from a snapshot is paced by the frame interrupt like one that
