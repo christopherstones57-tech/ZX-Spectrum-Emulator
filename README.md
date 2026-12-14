@@ -82,9 +82,9 @@ once instead of picked out of the Files app every time.
    tape section does: a tape is inserted, the machine resets and the ROM loads it
    straight away, a snapshot is loaded straight in. **DELETE** removes one game,
    and the search box narrows a long list.
-4. **IMPORT SHIPPED GAMES** puts the four games that come with the emulator in
-   the library — the tutorial game's tape and its two snapshots, and the game the
-   emulator is built and tried with — so they are played without the Files app.
+4. **IMPORT SHIPPED GAMES** puts the game that comes with the emulator in the
+   library — its tape and its two snapshots, which run on a 48K and a 128 alike —
+   so it is played without the Files app.
 5. **REMOVE ALL GAMES** empties the library — the whole folder was imported by
    mistake, say. It is offered only once the library holds something, and it asks
    for a second tap within a few seconds before anything is removed, since the
@@ -118,7 +118,7 @@ save states.
   CLEAR as **C L E A R** included. The line under the keys says how the ROM in
   the machine takes them. **SHIFT LOCK** in the row above the keyboard holds
   CAPS SHIFT down until it is tapped again, so a whole line comes out in shifted
-  symbols; the chip reads UNLOCK SHIFT while the lock is on. A tape with AGD in
+  symbols; the chip reads UNLOCK while the lock is on. A tape with AGD in
   its name — a game maker's own editor — puts the keys up by itself as it is
   loaded, since that screen is typed at more than played.
 - **PAUSE** freezes the machine; **MENU** has the machine type, ROMs (import and
@@ -130,8 +130,8 @@ save states.
   whether a game that will not be steered is being given the stick at all.
 - **+ and −** at the top right of the picture zoom the action in and out: from
   half the fitted size up to three times it. While it is zoomed in, drag the
-  picture itself to follow the action. Every game starts fitted again, so a picture
-  left zoomed never hides the next one.
+  picture itself to follow the action. Every game starts fitted again, and so does
+  a machine that boots, so a picture left zoomed never hides the next one.
 
 ## Reporting a stutter or a sound that stops
 

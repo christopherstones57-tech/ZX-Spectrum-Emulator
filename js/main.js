@@ -2,7 +2,7 @@
 
 import { Machine, RASTER_W, RASTER_H, romKind } from './machine.js';
 import { BOOT_ROM, BOOT_ROM_128 } from './bootrom.js';
-import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence } from './keys.js';
+import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence, physicalKey } from './keys.js';
 import { AudioOutput } from './audio.js';
 import { DebugLog, buildReport } from './debug.js';
 import { loadSNA, loadZ80 } from './snapshot.js';
@@ -200,7 +200,7 @@ let rafId = 0;
 const FRAME_MS = 69888 / 3500;
 // Frames run and time spent per second of play: the MENU shows both, so a game
 // that stutters says whether the phone is the limit or something else is.
-const speed = { frames: 0, busy: 0, start: 0 };
+const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
 let drawerOpen = false;
 let presentCount = 0;
 
@@ -274,6 +274,9 @@ function loop(now) {
     audio.flush();
     frameAcc = 0;
     debug.idle();
+    // A load raced at the phone's speed is no second of the machine's own play
+    // either, so it is not counted as the speed the machine runs at.
+    resetSpeed();
   }
 
   // The sound follows the machine; anything more than a quarter of a second
@@ -312,16 +315,36 @@ function updateSpeed(busy, frames, now) {
   if (!speed.start) speed.start = now;
   const span = now - speed.start;
   if (span < 1000) return;
-  const hz = speed.frames * 1000 / span;
-  const load = speed.busy * 100 / span;
+  // The frames are counted over the second they were run in: a machine that sat
+  // still at a pause is not a machine running at one hertz, so the wait that has
+  // just ended is left out of it rather than divided into the frames before it.
+  speed.hz = speed.frames * 1000 / span;
+  speed.load = speed.busy * 100 / span;
   speed.frames = 0;
   speed.busy = 0;
   speed.start = now;
+  writeSpeedLine();
+}
+
+// No second of the machine's own time is being counted, so the frames before it
+// are not the ones the next second is measured over: they are dropped with the
+// time they were run in, and the next second starts when the machine does.
+function resetSpeed() {
+  speed.frames = 0;
+  speed.busy = 0;
+  speed.start = 0;
+}
+
+// The line under the machine is written from the last second that the machine
+// ran, so the menu shows the speed at once instead of after a second of having
+// the drawer open.
+function writeSpeedLine() {
   const hint = $('speed-hint');
-  if (!hint || $('drawer').classList.contains('hidden')) return;
-  let text = 'Speed: ' + hz.toFixed(1) + ' Hz, '
-    + Math.round(load) + '% of the clock in use'
-    + (load > 90 ? ' — the phone is the limit' : '');
+  if (!hint) return;
+  if (!speed.hz) { hint.textContent = ''; return; }
+  let text = 'Speed: ' + speed.hz.toFixed(1) + ' Hz, '
+    + Math.round(speed.load) + '% of the clock in use'
+    + (speed.load > 90 ? ' — the phone is the limit' : '');
   // A machine that has stopped sits in one small loop; where it is says which
   // routine the game is waiting in, if it ever stops again.
   if (machine.loopAt >= 0) text += ' · waiting at 0x' + hex4(machine.loopAt);
@@ -382,6 +405,7 @@ function setPaused(flag) {
   // the report counts its rates over the time the machine ran, so the wait that
   // has just ended is left out of it rather than read as a phone too slow.
   debug.idle();
+  resetSpeed();
   // iOS suspends the sound while the page is away, and the samples are made for
   // its clock, so the audio is started again and what was queued is dropped.
   ensureAudio();
@@ -399,6 +423,10 @@ function bootMachine() {
   // The built-in ROM stands in for a Sinclair ROM, so the machine always boots
   // to a screen of its own instead of to an empty memory. Each machine has its
   // own: the 48 brings its own screen up, and the 128 its menu.
+  //
+  // A machine that boots starts fitted: a picture left zoomed from the one before
+  // it would hide most of this one's screen.
+  if (zoomLevel !== 1) setZoom(1);
   machine.setROMs(rom48 || BOOT_ROM, rom128 || BOOT_ROM_128);
   machine.setMachine(settings.model);
   machine.updatePages();
@@ -726,15 +754,14 @@ function afterSnapshot() {
 // A folder of games is imported once and kept in IndexedDB, so a game is loaded
 // by name from the library instead of through the Files app every time.
 const GAME_EXTS = ['tap', 'tzx', 'sna', 'z80'];
-// The games the emulator comes with, beside the page: a game's tape and the same
-// game as the two snapshot formats, and the game the emulator was built and tried
-// with. They are fetched and kept in the library, so the games do not have to be
+// The game the emulator comes with, beside the page: the game that runs on a 48K
+// and a 128 alike, as its tape and as its two snapshots, one for each machine.
+// They are fetched and kept in the library, so the game does not have to be
 // passed through the Files app to be played.
 const SHIPPED_GAMES = [
-  'Tap/tutorial-game.tap',
-  'Tap/tutorial-game.sna',
-  'Tap/tutorial-game.z80',
-  'my-spectrum-game 4.tap'
+  '48k and 128k games/chick-in-heaven.tap',
+  '48k and 128k games/chick-in-heaven.sna',
+  '48k and 128k games/chick-in-heaven.z80'
 ];
 // A long list is narrowed with the search box rather than scrolled: every row is
 // a few elements, and a phone redraws them on each letter typed.
@@ -798,13 +825,18 @@ function renderGameList() {
       if (e.target.closest && e.target.closest('button')) return;
       playLibraryGame(rec);
     });
+    // One game is in the library three times over — a tape and two snapshots —
+    // and the three are the same name three times: the name is shown without its
+    // extension and the format takes the size's place, since the format is what
+    // tells them apart. The size is on the row's own title instead.
+    const ext = gameExt(rec.name);
     const name = document.createElement('span');
     name.className = 'state-name';
-    name.textContent = rec.name;
+    name.textContent = ext ? rec.name.slice(0, -ext.length - 1) : rec.name;
     name.title = rec.name + ' · ' + formatSize(rec.size || 0);
-    const size = document.createElement('span');
-    size.className = 'game-size';
-    size.textContent = formatSize(rec.size || 0);
+    const format = document.createElement('span');
+    format.className = 'game-format';
+    format.textContent = ext ? '.' + ext.toUpperCase() : formatSize(rec.size || 0);
     const load = document.createElement('button');
     load.className = 'chip';
     load.textContent = 'LOAD';
@@ -814,7 +846,7 @@ function renderGameList() {
     del.textContent = 'DELETE';
     del.addEventListener('click', () => removeLibraryGame(rec));
     row.appendChild(name);
-    row.appendChild(size);
+    row.appendChild(format);
     row.appendChild(load);
     row.appendChild(del);
     list.appendChild(row);
@@ -1005,6 +1037,13 @@ async function importShippedGames() {
 }
 
 // ------------------------------------------------------- typing LOAD ""
+// A key is held for a few of the machine's own frames — longer than one pass of
+// the ROM's keyboard scan, shorter than its repeat delay — and is then let go of:
+// a key that is down and up between two of the scans is no press at all, and the
+// ROM never sees it. A key typed here, a tap on the on-screen keyboard and a
+// press on the phone's own one are all held for this many.
+const KEY_HOLD_FRAMES = 8;
+
 let typeQueue = [];
 let typeStep = null;
 let afterTyping = null;
@@ -1026,16 +1065,14 @@ function nextTypeStep() {
     return;
   }
   const keys = typeQueue.shift();
-  // A key is held for a few of the machine's own frames — longer than one
-  // keyboard scan pass, shorter than the ROM's repeat delay — and is then let go
-  // for a longer gap, so the editor is back to reading the keyboard and the next
-  // step is read as a new press. Too short a hold falls into the editor's own
-  // work after the last character and is dropped; held too long, it repeats.
+  // The next step is read as a new press, so this one is let go of for longer
+  // than it was held: too short a gap falls into the editor's own work after the
+  // last character and the step is dropped, held too long and it repeats.
   typeStep = { keys, phase: 'hold' };
   for (const id of keys) kb.down.add(id);
   kb.matrixRow();
   syncKeyVisuals();
-  afterFrames(8, endKeyHold);
+  afterFrames(KEY_HOLD_FRAMES, endKeyHold);
 }
 
 function endKeyHold() {
@@ -1432,7 +1469,26 @@ function buildKeyboard() {
         btn.appendChild(sym);
       }
 
+      // A tap is a press the ROM has to be given time to read: a key that is
+      // let go of at once falls between two of the ROM's scans and the machine
+      // never sees it, so it stays down for the frames a typed key is held for.
+      const pressKey = () => {
+        kb.press(id);
+        syncKeyVisuals();
+      };
+      const letGoKey = () => {
+        afterFrames(KEY_HOLD_FRAMES, () => {
+          kb.release(id);
+          syncKeyVisuals();
+        });
+        syncKeyVisuals();
+      };
+
       let pointerId = null;
+      // When the pointer of this key went, which is when the click that follows
+      // it has already been dealt with — a browser that reports no pointer at
+      // all presses the key from that click instead, which is what a mouse does.
+      let lifted = 0;
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         ensureAudio();
@@ -1445,17 +1501,19 @@ function buildKeyboard() {
         holdPointer(held, () => {
           if (pointerId !== held) return;
           pointerId = null;
-          // The machine reads one keyboard row per frame, so a quick tap can
-          // fall between two reads: keep the key down for a few of its frames,
-          // few enough that the ROM does not take it for a held key and repeat.
-          afterFrames(4, () => {
-            kb.release(id);
-            syncKeyVisuals();
-          });
-          syncKeyVisuals();
+          lifted = performance.now();
+          letGoKey();
         });
-        kb.press(id);
-        syncKeyVisuals();
+        pressKey();
+      });
+
+      btn.addEventListener('click', () => {
+        // The click of a tap whose pointer has already pressed the key is that
+        // press and no other: only a click that came with no pointer is taken.
+        if (performance.now() - lifted < 1000) return;
+        ensureAudio();
+        pressKey();
+        letGoKey();
       });
       rowEl.appendChild(btn);
     }
@@ -1474,12 +1532,53 @@ function syncKeyVisuals() {
 
 // The SHIFT LOCK chip says what it will do: while the lock is on, CAPS SHIFT is
 // held down and every key is the shifted one, and a tap on it lets it go again.
+// The lit chip is the shorter word of the two, so the row of chips still fits a
+// phone while the lock is on.
 function syncShiftLock() {
   const btn = document.querySelector('[data-kb="shift"]');
   if (!btn) return;
   const on = kb.locked.has('caps');
   btn.classList.toggle('active', on);
-  btn.textContent = on ? 'UNLOCK SHIFT' : 'SHIFT LOCK';
+  btn.textContent = on ? 'UNLOCK' : 'SHIFT LOCK';
+}
+
+// A key of the phone's own keyboard is not held as long as a finger on the
+// screen: a quick press is down and up between two of the ROM's keyboard scans,
+// and the machine never sees it at all. The machine frame each one was pressed
+// on is kept, so a press let go of too soon is let go of once it has been down
+// long enough to be read, and one held past that by its own release.
+const physicalSince = new Map();
+
+function pressPhysical(code) {
+  const id = physicalKey(code);
+  if (!id) return false;
+  // The phone's own keyboard repeats a key that is held: it is already down.
+  if (physicalSince.has(id)) return true;
+  physicalSince.set(id, machine.frameCount + KEY_HOLD_FRAMES);
+  kb.physicalDown(code);
+  syncKeyVisuals();
+  return true;
+}
+
+function releasePhysical(code) {
+  const id = physicalKey(code);
+  if (!id) return false;
+  const until = physicalSince.get(id);
+  if (until === undefined) return kb.physicalUp(code);
+  physicalSince.delete(id);
+  const left = until - machine.frameCount;
+  if (left <= 0) {
+    kb.physicalUp(code);
+    syncKeyVisuals();
+    return true;
+  }
+  afterFrames(left, () => {
+    // Pressed again while it was being waited out: its own release lets it go.
+    if (physicalSince.has(id)) return;
+    kb.physicalUp(code);
+    syncKeyVisuals();
+  });
+  return true;
 }
 
 // A phone key has room for one legend and no more, so the keyword a 48 BASIC
@@ -1746,6 +1845,9 @@ function openDrawer() {
   updateRomUI();
   updateModelUI();
   updateTapeUI();
+  // The speed is written from the last second the machine ran, so it is there as
+  // soon as the menu is open rather than a second later.
+  writeSpeedLine();
 }
 
 function closeDrawer() {
@@ -2097,17 +2199,19 @@ function bindUI() {
     // The library's search box takes the phone's keyboard itself, so a letter
     // typed there is a letter and not a Spectrum key.
     if (isTypingTarget(e.target)) return;
-    if (kb.physicalDown(e.code)) {
-      e.preventDefault();
-      syncKeyVisuals();
-    }
+    if (pressPhysical(e.code)) e.preventDefault();
   });
   window.addEventListener('keyup', (e) => {
     if (isTypingTarget(e.target)) return;
-    if (kb.physicalUp(e.code)) {
-      e.preventDefault();
-      syncKeyVisuals();
-    }
+    if (releasePhysical(e.code)) e.preventDefault();
+  });
+  // A key held when the phone takes the page away never sends its release, and
+  // the machine would read it as held down for the rest of the session: every
+  // key is let go of here, as a finger on the stick is.
+  window.addEventListener('blur', () => {
+    physicalSince.clear();
+    kb.clear();
+    syncKeyVisuals();
   });
 
   window.addEventListener('resize', () => { fitScreen(); });

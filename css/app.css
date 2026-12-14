@@ -148,6 +148,24 @@ button {
   transition: width 0.2s linear;
 }
 
+/* A phone is narrower than the bar's chips, and a chip the row pushes past the
+   edge is a control that cannot be pressed at all — PAUSE is off the screen on a
+   phone held upright. The row is tightened on a narrow screen instead, so every
+   chip of it stays in reach. */
+@media (max-width: 430px) {
+  #topbar { gap: 6px; padding: 0 8px; }
+  #topbar .chip { padding: 6px 8px; font-size: 11px; }
+  .chip.tape { gap: 4px; }
+  .tape-label { font-size: 10px; }
+  .tape-bar { width: 26px; }
+}
+
+@media (max-width: 350px) {
+  #topbar { gap: 4px; padding: 0 6px; }
+  #topbar .chip { padding: 5px 6px; font-size: 10px; letter-spacing: 0; }
+  .tape-bar { width: 16px; }
+}
+
 /* ----------------------------------------------------------------- stage */
 #stage {
   position: relative;
@@ -398,7 +416,12 @@ button {
    the picture keeps its height and the keys are always within reach. */
 #keyboard {
   flex: 0 0 auto;
-  max-height: 46vh;
+  /* A flex item is as tall as its content unless it is told otherwise, and that
+     minimum wins over the cap: without this the panel takes the picture's height
+     as well as its own, and the picture is left a thumbnail. The cap leaves the
+     picture the larger part of the column, which is where the game is read. */
+  min-height: 0;
+  max-height: 40vh;
   overflow-y: auto;
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   background: rgba(12, 12, 20, 0.97);
@@ -408,13 +431,24 @@ button {
 
 #kb-tools {
   display: flex;
-  flex-wrap: wrap;
+  /* The chips do not fit across a phone, and a second row of them is a row the
+     keys give up their place to: the one row is scrolled sideways instead. */
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   margin-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-#kb-tools .chip { padding: 6px 9px; font-size: 11px; }
+#kb-tools::-webkit-scrollbar { display: none; }
+
+#kb-tools .chip {
+  flex: 0 0 auto;
+  padding: 5px 6px;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
 
 .kb-row {
   display: flex;
@@ -799,10 +833,42 @@ body.kb-open .key .sym { font-size: 8px; }
   accent-color: var(--amber);
 }
 
+/* A switch is drawn as one: a track with a knob on it. The phone's own checkbox
+   is a filled white blob when it is off, which reads as a control that is on. */
 .switch-row input[type="checkbox"] {
-  width: 42px;
-  height: 25px;
-  accent-color: var(--green);
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 46px;
+  height: 27px;
+  margin: 0;
+  border-radius: 14px;
+  background: #2b2b3c;
+  border: 1px solid #3a3a4e;
+  transition: background 0.15s linear, border-color 0.15s linear;
+}
+
+.switch-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #b9bacd;
+  transition: transform 0.15s linear, background 0.15s linear;
+}
+
+.switch-row input[type="checkbox"]:checked {
+  background: #1d7d55;
+  border-color: #35a876;
+}
+
+.switch-row input[type="checkbox"]:checked::after {
+  transform: translateX(19px);
+  background: #eafff4;
 }
 
 .footnote {
@@ -927,7 +993,7 @@ body.kb-open .key .sym { font-size: 8px; }
 
 .search-box::placeholder { color: #6c6c84; }
 
-.game-size {
+.game-format {
   flex: 0 0 auto;
   font-size: 10px;
   color: var(--dim);

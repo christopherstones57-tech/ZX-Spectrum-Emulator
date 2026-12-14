@@ -85,6 +85,13 @@ const PC_MAP = {
   AltLeft: 'sym', AltRight: 'sym', ControlLeft: 'sym', ControlRight: 'sym'
 };
 
+// The Spectrum key a key of the phone's own keyboard is, if it is one, so the
+// caller can count the frames it has been down for — the key it presses and the
+// key it lets go of are the same one.
+export function physicalKey(code) {
+  return PC_MAP[code] || '';
+}
+
 export class SpectrumKeyboard {
   constructor(machine) {
     this.machine = machine;
