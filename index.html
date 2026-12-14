@@ -100,12 +100,12 @@
     <h2>Boot ROMs</h2>
     <div class="rom-row">
       <span class="rom-name">ROM 1 · 48 BASIC</span>
-      <span id="rom48-status" class="rom-status">built-in</span>
+      <span id="rom48-status" class="rom-status">none imported</span>
       <button class="chip" data-import="rom48">IMPORT</button>
     </div>
     <div class="rom-row">
       <span class="rom-name">ROM 0 · 128 editor</span>
-      <span id="rom128-status" class="rom-status">built-in</span>
+      <span id="rom128-status" class="rom-status">none imported</span>
       <button class="chip" data-import="rom128">IMPORT</button>
     </div>
     <div class="row-btns">
@@ -115,8 +115,10 @@
       <b>ROM 0</b> is its editor and menu, and <b>ROM 1</b> is 48 BASIC, the same
       image a 48K runs on its own. The free set comes as two files — pick both at
       once and each goes in its own slot — or pick one 32 KB file that holds both,
-      ROM 0 first. Basic and tape loading need a Sinclair ROM. Imported images are
-      kept on this device.</p>
+      ROM 0 first. Basic and tape loading need a Sinclair ROM, and the emulator
+      brings none of its own: until one is imported the machine runs blank, with a
+      white border and no key of its own. Imported images are kept on this
+      device.</p>
   </section>
 
   <section class="panel">
@@ -212,7 +214,7 @@
       selected and copied by hand.</p>
   </section>
 
-  <p class="footnote">Z80 core, ULA, AY-3-8912 and tape loading emulated. The built-in boot ROM is this emulator's own; Sinclair ROMs are not included.</p>
+  <p class="footnote">Z80 core, ULA, AY-3-8912 and tape loading emulated. No boot ROM is included: import a 48K or 128K ROM in MENU → Boot ROMs.</p>
 </aside>
 
 <div id="toast" class="hidden"></div>

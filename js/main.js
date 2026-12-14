@@ -1,7 +1,6 @@
 // Application: screen, sound, joystick, keyboard, tape, menus and save states.
 
 import { Machine, RASTER_W, RASTER_H, romKind } from './machine.js';
-import { BOOT_ROM, BOOT_ROM_128 } from './bootrom.js';
 import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence, physicalKey } from './keys.js';
 import { AudioOutput } from './audio.js';
 import { DebugLog, buildReport } from './debug.js';
@@ -420,14 +419,16 @@ function romsReady() {
 }
 
 function bootMachine() {
-  // The built-in ROM stands in for a Sinclair ROM, so the machine always boots
-  // to a screen of its own instead of to an empty memory. Each machine has its
-  // own: the 48 brings its own screen up, and the 128 its menu.
+  // No ROM of the emulator's own stands in for a Sinclair ROM: a machine with
+  // none imported holds a page of zeroes, which is a blank screen with a white
+  // border, and the banner says which ROM to import. Each machine then runs what
+  // was imported for it: the 48K its 48 BASIC, and the 128 its editor and menu,
+  // whose second chip is that same 48 BASIC.
   //
   // A machine that boots starts fitted: a picture left zoomed from the one before
   // it would hide most of this one's screen.
   if (zoomLevel !== 1) setZoom(1);
-  machine.setROMs(rom48 || BOOT_ROM, rom128 || BOOT_ROM_128);
+  machine.setROMs(rom48, rom128);
   machine.setMachine(settings.model);
   machine.updatePages();
   kb.matrixRow();
@@ -453,7 +454,7 @@ function updateBanner() {
     fitScreen();
     setTimeout(() => { banner.classList.add('hidden'); fitScreen(); }, 12000);
   } else if (!romsReady()) {
-    banner.textContent = 'Built-in boot ROM — import a 48K or 128K ROM in MENU → Boot ROMs for BASIC and tape loading';
+    banner.textContent = 'No boot ROM — the machine is blank until a 48K or 128K ROM is imported in MENU → Boot ROMs';
     banner.classList.remove('hidden');
     setTimeout(() => {
       banner.classList.add('hidden');
@@ -546,12 +547,13 @@ function updateRomUI() {
   const a = $('rom48-status');
   const b = $('rom128-status');
   // ROM 1 is the 48 BASIC a 48K runs, and a 128's second chip; ROM 0 is the
-  // 128's editor and menu, which a 48K machine has no slot for.
+  // 128's editor and menu, which a 48K machine has no slot for. The emulator
+  // brings no ROM of its own, so a slot nothing was imported into is empty.
   a.textContent = romStatus(rom48)
-    || (rom48Bad ? 'the 128 editor ROM — ROM 1 needs 48 BASIC' : 'built-in ROM');
+    || (rom48Bad ? 'the 128 editor ROM — ROM 1 needs 48 BASIC' : 'none imported');
   a.classList.toggle('ok', !!rom48);
   b.textContent = romStatus(rom128)
-    || (rom128Bad ? 'the 48 BASIC ROM — ROM 0 needs the 128 editor' : 'built-in ROM');
+    || (rom128Bad ? 'the 48 BASIC ROM — ROM 0 needs the 128 editor' : 'none imported');
   b.classList.toggle('ok', !!rom128);
   $('btn-unload-roms').classList.toggle('hidden', !romsReady() && !rom48Bad && !rom128Bad);
 }
@@ -564,7 +566,7 @@ function unloadROMs() {
   store.kvDel('rom48').catch(() => {});
   store.kvDel('rom128').catch(() => {});
   bootMachine();
-  toast('Boot ROMs unloaded — the built-in ROM is running');
+  toast('Boot ROMs unloaded — the machine is blank until a ROM is imported');
 }
 
 // ------------------------------------------------------------ tape and games
@@ -615,7 +617,7 @@ function updateModelUI() {
   }
   $('model-hint').textContent = romsReady()
     ? 'Your imported ROM runs both machines. The 128K machine also has its AY sound chip.'
-    : 'The built-in boot ROM runs both machines. Import a ROM for BASIC and tape loading.';
+    : 'No ROM is imported, so the machine is blank. Import a 48K or 128K ROM for BASIC and tape loading.';
   syncKbHint();
 }
 
@@ -664,7 +666,7 @@ async function playGame(name, bytes) {
   currentGame = name.replace(/\.[^.]+$/, '');
 
   // A 128 runs its own editor ROM's menu and its Tape Loader: with only a 48
-  // BASIC ROM imported the machine boots the built-in ROM, which has no loader,
+  // BASIC ROM imported the machine boots a page of zeroes, which has no loader,
   // so nothing would come of a tape. A snapshot carries its own machine instead.
   if (ext === 'tap' || ext === 'tzx') {
     if (machine.is128 && !rom128) {
@@ -1133,9 +1135,9 @@ function autoLoadTape() {
 }
 
 // A ROM someone imported is what takes the typed command and reads the tape,
-// whether or not the emulator knows its words. Its own boot ROMs read no keys at
-// all, so a load typed at them leaves nothing but the wrong characters on their
-// screens.
+// whether or not the emulator knows its words. A machine with no ROM imported
+// holds a page of zeroes, which reads no keys at all, so a load typed at it
+// leaves nothing on its screen at all.
 function basicReady() {
   return runningRomKind() !== 'other';
 }
@@ -1149,12 +1151,17 @@ function basicReady() {
 // other, and what it took of the command is read back off the screen.
 let romKindOf = { rom: null, kind: 'other' };
 function runningRomKind() {
-  const rom = machine.pages[0];
+  // The ROM of the slot the machine runs from, which is the first page: a 128
+  // holds 48 BASIC in ROM 1 and its editor in ROM 0, and a 48K holds its own
+  // 48 BASIC there.
+  const rom = machine.is128
+    ? (machine.romSel ? machine.rom48 : machine.rom128)
+    : machine.rom48;
   if (rom !== romKindOf.rom) {
-    // The emulator's own ROMs are not BASIC at all, whatever their screens
-    // say: they are read as no ROM, so no load is typed at them.
+    // A slot nothing was imported into is a page of zeroes, which is no ROM and
+    // no BASIC at all: no load is typed at it, since nothing there reads a key.
     let kind = 'other';
-    if (rom !== BOOT_ROM && rom !== BOOT_ROM_128) {
+    if (rom) {
       kind = romKind(rom);
       if (kind === 'other') kind = 'custom';
     }
@@ -1600,11 +1607,11 @@ function syncKbHint() {
     hint.textContent = 'This ROM takes the keys its own way: a letter may be its keyword, as in '
       + '48 BASIC, or the letter itself.';
   } else if (machine.is128) {
-    hint.textContent = 'The built-in 128 boot ROM takes the cursor keys and ENTER for its menu, and '
-      + 'no key to type: import a 128K ROM in MENU → Boot ROMs for its menu and 128 BASIC.';
+    hint.textContent = 'The 128 takes its editor ROM and its menu for the cursor keys and '
+      + 'ENTER: import the 128K ROM in MENU → Boot ROMs, or nothing is drawn at all.';
   } else {
-    hint.textContent = 'The built-in boot ROM reads no keys — import a 48K or 128K ROM in '
-      + 'MENU → Boot ROMs to type.';
+    hint.textContent = 'No ROM is imported, so no key is read — import a 48K or 128K ROM '
+      + 'in MENU → Boot ROMs to type.';
   }
 }
 
@@ -2096,7 +2103,7 @@ function bindUI() {
   });
   // The checks build machines of their own, so they are brought in on the tap:
   // the emulator is not slowed at its start for a test nobody asked for, and the
-  // same 55 checks the page runs are what the menu lists.
+  // same checks the page runs are what the menu lists.
   $('btn-self-test').addEventListener('click', async () => {
     showReport('Running the self test…');
     try {
@@ -2325,7 +2332,8 @@ async function init() {
   updateRomUI();
   updateTapeUI();
 
-  // The built-in boot ROM brings the machine up, so its screen shows at once.
+  // The machine is brought up on the ROMs kept on this device, or blank when
+  // none is: nothing of the emulator's own stands in for one.
   bootMachine();
 
   rafId = requestAnimationFrame(loop);

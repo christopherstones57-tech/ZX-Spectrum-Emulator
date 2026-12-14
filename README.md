@@ -5,13 +5,10 @@ portrait or landscape.
 
 ## Getting started
 
-The emulator brings its own boot ROM, written for it in `js/bootrom.js`, so it
-comes up on a white screen with writing as soon as it opens: no ROM image is
-needed for that. That ROM clears the screen, draws the boot screen and idles — it
-has no BASIC and loads no tapes.
-
-BASIC commands and cassette loading need a ROM with BASIC in it, which is not
-included. Import your own:
+The emulator brings no ROM of its own, so it opens blank — a black screen with a
+white border — and it stays blank until a Sinclair ROM is imported: no picture,
+no BASIC and no tape is read without one. Basic commands and cassette loading
+need a ROM with BASIC in it. Import your own:
 
 1. **MENU → Boot ROMs → ROM 1 · 48 BASIC** and pick a 16 KB `48.rom` — the
    ROM the 48K runs, and the 128's second chip. A 48 BASIC of your own works as
@@ -27,13 +24,13 @@ included. Import your own:
    IMPORT.
 3. Both images are kept in IndexedDB on this device, so they are only imported
    once. **UNLOAD BOOT ROMS** in the same panel removes them again and puts the
-   emulator back to its built-in ROM, ready for a different set.
+   emulator back to a blank machine, ready for a different set.
 
 ## Loading a game the way it loaded in 1982
 
 1. **MENU → Game → Load Tape or Snapshot** and pick a `.tap`, `.tzx`, `.sna`
    or `.z80` file. A ROM with the loading routine and BASIC in it has to be
-   imported first: neither is in the built-in boot ROM.
+   imported first: the emulator has no ROM of its own.
 2. A tape is inserted, the machine resets, the ROM is told to load with typed
    keys, and the tape starts: pilot tone, headers, checksums and the sound of the
    tape all come from the real ROM's loading routine. While that routine is
@@ -142,7 +139,7 @@ shows them in the menu. **COPY REPORT** puts the same text on the clipboard,
 ready to paste where it can be read; where the clipboard is refused, the text is
 left selected in the box for a long press. The report is taken while the game
 runs, so it is taken at the moment the game stutters or goes quiet. **SELF TEST**
-beside it runs the same 55 checks over the CPU, the ULA, the tape, the AY, the
+beside it runs the same 53 checks over the CPU, the ULA, the tape, the AY, the
 snapshots, the ROMs and the machine that `selftest.html` runs, and lists them in
 the same box — a machine that is stopped or wrong says so there.
 
@@ -175,19 +172,10 @@ or another app on the phone, which nothing is heard through until it is given ba
 - **Tape**: TAP and TZX (standard, turbo, pure tone/pure data, pulse sequences,
   loops, pauses) turned into an EAR timeline in T states, so the ROM loads them
   itself.
-- **Boot ROM**: two 16 KB ROMs of the emulator's own in `js/bootrom.js`, one for
-  each machine, which run whenever no Sinclair ROM has been imported. The 48K's
-  clears the screen to white paper, prints the boot text with its own 8 x 8 font,
-  then idles while its own loop counts the frames and blinks a cursor, and the
-  interrupt it leaves running ticks the 48K frame counter at 23672 as the
-  Sinclair ROM's does — and, like that one, nothing else at all, so a `.z80` game
-  that waits for a frame runs with no Sinclair ROM in the machine and finds
-  nothing of the boot ROM's in its memory or on its screen. The 128K's brings the
-  machine up on a 128's menu — the title bar, its five bars and the lines under
-  them — and reads the keys and the joystick: the cursor keys or the stick move
-  the highlight, ENTER picks a bar, and a picked bar says which Sinclair ROM to
-  import. Neither has BASIC, and neither loads a tape.
+- **Boot ROM**: none. A machine with no Sinclair ROM imported holds a page of
+  zeroes, which runs nothing and draws nothing, so it is blank with a white
+  border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 55 checks over the CPU, ULA, tape, AY, snapshots, ROMs,
-the boot ROM and machine code, and reports pass or fail in the page.
+`selftest.html` runs 53 checks over the CPU, ULA, tape, AY, snapshots, ROMs and
+machine code, and reports pass or fail in the page.

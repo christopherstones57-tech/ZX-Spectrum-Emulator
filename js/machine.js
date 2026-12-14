@@ -612,6 +612,9 @@ export class Machine {
   }
 }
 
+// No ROM of the emulator's own stands in for a Sinclair ROM: a slot nothing was
+// imported into is given this page of zeroes, which is a NOP for every byte and
+// no program at all, so such a machine runs nothing and draws nothing.
 const EMPTY_ROM = new Uint8Array(16384);
 
 // --- base64 helpers ----------------------------------------------------

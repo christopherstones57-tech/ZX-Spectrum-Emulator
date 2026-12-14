@@ -238,7 +238,7 @@ function machineLine(machine, roms, settings) {
   parts.push(machine.is128 ? '128K' : '48K');
   parts.push('ROMs ' + (roms.rom48 && roms.rom128 ? '48K and 128K imported'
     : roms.rom48 ? '48K imported'
-      : roms.rom128 ? '128K imported' : 'built-in'));
+      : roms.rom128 ? '128K imported' : 'none imported'));
   parts.push('PC ' + hex(machine.z80.pc, 4));
   parts.push('frame ' + machine.frameCount);
   parts.push('sample rate ' + machine.sampleRate + ' Hz, ' + f1(machine.tsPerSample) + ' T-states a sample');
@@ -250,7 +250,7 @@ function machineLine(machine, roms, settings) {
     // the machine has paged: a 128 that falls back to 48 BASIC says so here.
     const rom = machine.pages[0];
     const chip = rom === machine.rom128 ? 'ROM 0'
-      : rom === machine.rom48 ? 'ROM 1' : 'built-in';
+      : rom === machine.rom48 ? 'ROM 1' : 'no ROM';
     parts.push(chip + ', page ' + hex(machine.ramBank, 1) + ', screen ' + machine.screenBank
       + (machine.locked ? ', locked' : ''));
   }
