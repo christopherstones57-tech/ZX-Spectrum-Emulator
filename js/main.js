@@ -28,20 +28,23 @@ window.addEventListener('unhandledrejection', (e) => {
 // The page the app is published on carries a pill of its own in the corner,
 // "Made with FreeMilk", which sits over the bottom right of the picture and
 // takes the taps there: on a phone it covers the corner of KEYBOARD, and in
-// landscape the lower edge of FIRE. It is not this app's, so it is taken out of
-// the page. No style of the app's can put it away: the pill is drawn inside the
-// element's own shadow root, and an important declaration in a shadow root beats
-// one of the page's whatever it says — so it is the element that goes rather
-// than its look.
-function hideBadge() {
+// landscape the lower edge of FIRE. It is not this app's. No style of the page's
+// can move it or put it away: the pill's own styles sit inside its shadow root
+// and every one of them is marked important. It is put in a holder instead,
+// which is moved off the screen — a transform on an ancestor is what a fixed
+// element below it is placed against, and the pill's position is not the page's
+// to change.
+function moveBadgeAway() {
+  const holder = $('badge-away');
   const badge = document.querySelector('freemilk-badge');
-  if (badge) badge.remove();
+  if (!holder || !badge || badge.parentNode === holder) return;
+  holder.appendChild(badge);
 }
 
-hideBadge();
+moveBadgeAway();
 // The badge is written into the page as it is served, so it is there before this
-// runs; watching the page keeps it out should it be put back later.
-new MutationObserver(hideBadge).observe(document.body, { childList: true });
+// runs; watching the page keeps it away should it be put back later.
+new MutationObserver(moveBadgeAway).observe(document.body, { childList: true });
 
 const machine = new Machine();
 const kb = new SpectrumKeyboard(machine);

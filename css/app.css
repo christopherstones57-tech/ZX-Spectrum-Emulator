@@ -1000,6 +1000,27 @@ body.kb-open .key .sym { font-size: 8px; }
   font-variant-numeric: tabular-nums;
 }
 
+/* ------------------------------------------------------------ the badge */
+/* The page the app is published on carries a pill of its own in the corner,
+   "Made with FreeMilk", which is fixed to the bottom right and takes the taps
+   there: on a phone it covers the corner of KEYBOARD, and in landscape the lower
+   edge of FIRE. It is not this app's and no rule of this file can move it — its
+   own styles are inside a shadow root and every one of them is marked important
+   — so it is put in a holder that carries it off the screen instead: a transform
+   is what a fixed element inside it is placed against, so the pill's own corner
+   is the holder's, far to the left of the picture, and its overflow clips
+   whatever is left over. js/main.js puts it in as the page opens. */
+#badge-away {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  transform: translate(-200vw, 0);
+  pointer-events: none;
+}
+
 
 /* ---------------------------------------------------------------- splash */
 /* The app opens on the maker's name in letters of every colour, over a

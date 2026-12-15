@@ -230,6 +230,14 @@
 
 <div id="toast" class="hidden"></div>
 
+<!-- The page the app is published on carries a pill of its own in the corner,
+     "Made with FreeMilk", which takes the taps over FIRE and KEYBOARD. It is put
+     in this holder instead, which is moved off the screen: a fixed element below
+     a transform is placed against the transform's box, and the pill's own styles
+     are inside a shadow root and cannot be changed from here. js/main.js puts it
+     in as the page opens. -->
+<div id="badge-away" aria-hidden="true"></div>
+
 <!-- A tape is picked by any file: iOS asks its type of the file's name, and a
      .tap, .tzx, .sna or .z80 is a type it does not know, so an accept list of
      those names greys every game out in the Files picker. The names are checked
