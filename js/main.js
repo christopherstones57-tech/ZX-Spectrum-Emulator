@@ -238,15 +238,13 @@ const FRAME_MS = 69888 / 3500;
 // The most of the clock the machine may owe after a late animation frame: a
 // quarter of a second, which the animation frames after it pay back.
 const MAX_DEBT = FRAME_MS * 12;
-// How far the machine's own clock may be nudged to keep the sound card's queue
-// at its cushion, and how hard a queue that is out of place is nudged back: a
-// queue a frame and a pull off its cushion is what the machine fills and the
-// card pulls by itself, and nothing that close is nudged. A queue further out
-// is nudged in proportion, up to one part in fifty, which brings a quarter of
-// a second of queue back to its cushion in a few seconds and is nothing in the
-// picture meanwhile.
-const PACE_MOST = 0.02;
-const PACE_GAIN = 0.04;
+// The machine's clock is the phone's own: a frame is run for every FRAME_MS it
+// has run in, and the sound is made for that clock alone. The card's queue is
+// the card's own to keep — a pull that runs it dry puts the cushion back in
+// audio.js, and a queue over a quarter of a second is trimmed there — so the
+// machine is never slowed to chase it: a clock nudged to hold a queue runs the
+// game slow and flattens its tune, and makes fewer samples a second than the
+// card asks for, which drains the queue it was meant to fill.
 // Frames run and time spent per second of play: the MENU shows both, so a game
 // that stutters says whether the phone is the limit or something else is.
 const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
@@ -312,25 +310,7 @@ function step(now, byTimer) {
   // forward, and the guard keeps a hair of a clock that stood still at nought.
   const dt = Math.max(0, Math.min(now - lastFrame, MAX_DEBT));
   if (now > lastFrame) lastFrame = now;
-  // The machine's own clock is followed, and the sound card's queue is what
-  // keeps it in step with the card: a queue short of its cushion is a machine
-  // that has made a moment too little sound, and one over the cushion a machine
-  // that has made too much, so its clock is run fast or slow until the queue is
-  // back where it belongs. A queue that is out by a cushion's worth is far
-  // enough to be told from the frame the machine fills and the pull the card
-  // makes, and a queue further out is nudged by how far it is: the nudge of
-  // four thousandths a turn that this was held to at the edge of the cushion
-  // took half a minute to walk back a queue a frame's debt had filled, and the
-  // queue sat at the trim and dropped its samples all that while.
-  let pace = 1;
-  if (audio.running) {
-    const queued = audio.buffered();
-    const cushion = audio.cushionSamples();
-    const off = (queued - cushion) / cushion;
-    if (off > 0.5) pace = 1 - Math.min(PACE_MOST, (off - 0.5) * PACE_GAIN);
-    else if (off < -0.5) pace = 1 + Math.min(PACE_MOST, (-off - 0.5) * PACE_GAIN);
-  }
-  frameAcc += dt * pace;
+  frameAcc += dt;
 
   const t0 = performance.now();
   let frames = 0;

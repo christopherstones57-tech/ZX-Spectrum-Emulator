@@ -56,6 +56,7 @@ export class DebugLog {
     this.empty = 0;
     this.watchTicks = 0;
     this.lastNow = 0;
+    this.lastRaf = 0;
     this.firstNow = 0;
     // The time the machine has actually run in, which is the second of play the
     // report counts its rates against: a machine stopped at a pause, or one whose
@@ -73,6 +74,12 @@ export class DebugLog {
     const gap = this.lastNow && this.firstNow ? now - this.lastNow : 0;
     if (!this.firstNow) this.firstNow = now;
     this.lastNow = now + (raced || 0);
+    // The gap between two animation frames is measured from the last animation
+    // frame alone: a timer tick that stands in for a late one is not an
+    // animation frame, and measuring from it reads every frame that follows as a
+    // gap too short — 13.9 ms where the frames came 17.9 ms apart.
+    const rafGap = !byTimer && this.lastRaf ? now - this.lastRaf : 0;
+    if (!byTimer) this.lastRaf = now + (raced || 0);
     // A timer's turn is play time as well, and the frames it runs are the
     // machine's, but it is not an animation frame: its gap is no gap between
     // two animation frames, and the frames of animation did not arrive in it.
@@ -89,10 +96,8 @@ export class DebugLog {
     // A tick that runs no frame leaves the picture as it was: the eye sees the
     // same picture twice, which is what judder is made of on a 60 Hz screen.
     if (!frames) this.empty++;
-    if (gap > 0) {
-      if (!byTimer) push(this.rafMs, gap);
-      this.playMs += gap;
-    }
+    if (gap > 0) this.playMs += gap;
+    if (rafGap > 0) push(this.rafMs, rafGap);
     push(this.loopMs, busy);
   }
 
@@ -107,6 +112,7 @@ export class DebugLog {
   // yet — so the next gap is not a wait for one and would read as a stall.
   idle() {
     this.lastNow = 0;
+    this.lastRaf = 0;
   }
 }
 
