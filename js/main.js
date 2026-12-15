@@ -245,10 +245,15 @@ let drawerOpen = false;
 let presentCount = 0;
 
 // The animation frames the browser delivers: one turn of the clock each, with
-// the next one asked for at once.
-function loop(now) {
+// the next one asked for at once. The moment is the one the turn runs at, on
+// the timer's own clock, and not the moment the frame was made: an animation
+// frame's time is its frame's, which is a hair earlier than its callback, and a
+// timer that compared that with its own found the frame due before the frame
+// had run, and ran it in its place — two frames in one turn and none in the
+// next, which is a walk that jumps.
+function loop() {
   rafId = requestAnimationFrame(loop);
-  step(now, false);
+  step(performance.now(), false);
 }
 
 // iOS can stop calling animation frames while the page is still on screen, and
@@ -290,12 +295,12 @@ function step(now, byTimer) {
   // the rest of the hitch for good, and a machine given 95% of the clock runs
   // at 47 frames a second and makes the card 95% of the samples it pulls, which
   // is a tune that breaks up and a game that plays slow.
-  // A timer's turn and an animation frame's are on the same clock, but the
-  // timer's is the moment it runs and an animation frame's is the moment its
-  // frame was made, which can be a hair earlier: a clock set back by that hair
-  // counts the same moment twice, and the machine then makes a sample and more
-  // for every second the card pulls, so the queue fills to where it is trimmed
-  // and the samples dropped are heard as a crack. The clock only goes forward.
+  // A timer's turn and an animation frame's are taken on the same clock as
+  // they run, so one never finds the other's moment behind it: a clock set
+  // back counts the same moment twice, and the machine then makes a sample and
+  // more for every second the card pulls, so the queue fills to where it is
+  // trimmed and the samples dropped are heard as a crack. The clock only goes
+  // forward, and the guard keeps a hair of a clock that stood still at nought.
   const dt = Math.max(0, Math.min(now - lastFrame, MAX_DEBT));
   if (now > lastFrame) lastFrame = now;
   // The machine's own clock is followed, and the sound card's queue is what
