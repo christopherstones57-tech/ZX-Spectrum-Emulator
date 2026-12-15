@@ -5,6 +5,7 @@ import { Z80 } from './z80.js';
 import { Tape } from './tape.js';
 import { AY } from './ay.js';
 import { Machine, romKind } from './machine.js';
+import { AudioOutput } from './audio.js';
 import { loadSequence } from './keys.js';
 import { loadSNA, loadZ80 } from './snapshot.js';
 
@@ -424,6 +425,51 @@ check('ULA beeper follows bit 4 of port 0xFE', () => {
   eq(m.beeper, 1, 'beeper on');
   m.writePort(0x00fe, 0x00);
   eq(m.beeper, 0, 'beeper off');
+});
+
+// The machine hands the card one sample for every tsPerSample T-states it runs,
+// and the beeper is what that sample is made from: a machine that makes no
+// sample is a game with no sound at all, however it writes the speaker. A step
+// of 76 T-states is one sample at 48 kHz, so four thousand steps are a frame's
+// worth of sound, and the speaker on is every sample on.
+check('The beeper is heard in the samples the machine makes', () => {
+  const m = new Machine();
+  m.updatePages();
+  m.sampleRate = 48000;
+  m.tsPerSample = 3500000 / 48000;
+  const samples = [];
+  m.onSample = (s) => samples.push(s);
+  m.writePort(0x00fe, 0x10);             // the speaker, bit 4 of port 0xFE
+  for (let i = 0; i < 4000; i++) {
+    m.z80.ts += 76;                       // a step of the machine at a time
+    m.produceSamples();
+  }
+  eq(samples.length > 1000, true, 'samples made: ' + samples.length);
+  const on = samples.filter((s) => s > 0.2).length;
+  eq(on > samples.length / 2, true, 'samples on the speaker: ' + on);
+  m.writePort(0x00fe, 0x00);             // and the speaker off again
+  const before = samples.length;
+  for (let i = 0; i < 4000; i++) {
+    m.z80.ts += 76;
+    m.produceSamples();
+  }
+  const off = samples.slice(before).filter((s) => s > 0.2).length;
+  eq(off, 0, 'samples off the speaker: ' + off);
+});
+
+// The card's queue is what is heard: a sample written is a sample pulled, and a
+// queue that is never pulled is a game with no sound, however the machine makes
+// it. The card is pumped here by hand, as the sound card pumps it.
+check("The card's queue hands back what it was given", () => {
+  const card = new AudioOutput();
+  // The card's own rate is the browser's, so the queue's length is its own: the
+  // samples written are the samples pulled whatever the rate it is given.
+  for (let i = 0; i < 480; i++) card.write(i % 2 ? 1 : -1);
+  eq(card.buffered() > 0, true, 'the queue holds samples: ' + card.buffered());
+  const out = new Float32Array(480);
+  card.pump(out);
+  eq(Math.abs(out[0]) > 0.2, true, 'the first sample played: ' + out[0]);
+  eq(card.stats.missing, 0, 'samples missing: ' + card.stats.missing);
 });
 
 check('CPU writes the border through port 0xFE', () => {

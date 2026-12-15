@@ -8,6 +8,74 @@
 // a pull always finds every sample it asks for, however late the last frame was.
 const CUSHION_MS = 80;
 
+/**
+ * A tenth of a second of silence, as a WAV: its samples are made here, so no
+ * file lies beside the page and nothing of it is heard.
+ */
+function silenceWav() {
+  const rate = 8000;
+  const frames = rate / 10;
+  const wav = new ArrayBuffer(44 + frames);
+  const view = new DataView(wav);
+  const tag = (at, text) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i));
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + frames, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);          // the size of the format below
+  view.setUint16(20, 1, true);           // uncompressed samples
+  view.setUint16(22, 1, true);           // one channel
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate, true);        // a byte a sample, so a byte a frame
+  view.setUint16(32, 1, true);           // the bytes in a frame
+  view.setUint16(34, 8, true);           // eight bits a sample
+  tag(36, 'data');
+  view.setUint32(40, frames, true);
+  // Eight-bit samples are unsigned, and 128 is the silence in the middle.
+  new Uint8Array(wav, 44).fill(128);
+  return URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+}
+
+/**
+ * Hold the page's sound as playback sound: a silent audio element of the page's
+ * own is played and left playing. An audio element is playback sound by itself,
+ * so the session stays playback — the one sound the phone's silent switch
+ * leaves alone — even in a browser with no session to ask, where the graph
+ * would otherwise be ambient sound and the game would have no sound at all
+ * while the phone's switch is on. It is asked for from inside a tap, which is
+ * where the card is started, and asked again whenever it is found stopped,
+ * which iOS does with it when the page is left away.
+ */
+let keepEl = null;
+function keepTheSession() {
+  if (keepEl) {
+    if (keepEl.paused || keepEl.ended) {
+      const playing = keepEl.play();
+      if (playing && playing.catch) playing.catch(() => { /* the next tap asks again */ });
+    }
+    return keepEl;
+  }
+  try {
+    const el = document.createElement('audio');
+    el.src = silenceWav();
+    el.loop = true;
+    el.preload = 'auto';
+    el.setAttribute('playsinline', '');
+    el.setAttribute('aria-hidden', 'true');
+    // It is silence seen by no one, so it is kept out of the page's way.
+    el.style.cssText = 'position:fixed;left:-4px;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    document.body.append(el);
+    keepEl = el;
+    const playing = el.play();
+    if (playing && playing.catch) playing.catch(() => { /* the next tap asks again */ });
+  } catch (err) {
+    keepEl = null;
+  }
+  return keepEl;
+}
+
 export class AudioOutput {
   constructor() {
     this.ctx = null;
@@ -64,6 +132,10 @@ export class AudioOutput {
         try { session.type = 'playback'; } catch (e) { /* the browser keeps its own session */ }
       }
       this.ctx = new Ctx({ latencyHint: 'interactive' });
+      // A browser with no session to ask plays the page as ambient sound, which
+      // the phone's silent switch mutes: the page's own silent element is played
+      // instead, since an element is playback sound in every browser.
+      keepTheSession();
       const size = 1024;
       this.node = this.ctx.createScriptProcessor
         ? this.ctx.createScriptProcessor(size, 1, 1)
