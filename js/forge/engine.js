@@ -100,7 +100,7 @@ start:
   ; the alternate set, and the ROM's interrupt routine saves only the main
   ; registers, so the clock survives every call and every interrupt.
   exx
-  ld hl,0
+  ld hl,0xffff
   ld de,0
   ld c,0
   exx
@@ -258,7 +258,7 @@ WF_DONE:
 ; going until the frame is over, so the tune is heard through the time the game
 ; leaves rather than in a burst of a few milliseconds.
 
-; A is the most steps to spend. Clobbers af, bc and hl.
+; A is the most steps to spend. Clobbers af, bc, de and hl.
 ;
 ; The slice is spent whether a toggle falls in it or not: the steps left of the
 ; half period are counted down, the speaker is toggled where they run out, and
@@ -271,7 +271,7 @@ WF_DONE:
 ;
 ; The loop that plays the speaker is the note's own clock as well, and not only
 ; the steps it spends: from one toggle to the next it costs four hundred and
-; forty-two T-states of SNC_LOOP, SNC_HALF, SNC_TOGGLE and SPK, and the slice
+; forty-two T-states of SNC_LOOP, SNC_HALF and SNC_TOGGLE, and the slice
 ; the wait takes costs two hundred and sixty more of its own. Left in the half
 ; period, that time was spent on the note as well as the steps it was written
 ; with, so every half period was longer than the one written and every note was
@@ -282,11 +282,11 @@ WF_DONE:
 SNC_TOGGLE_OVHD equ 17          ; the loop between two toggles, in steps
 SNC_SLICE_OVHD equ 10           ; a slice of the wait's own time, in steps
 ; The speaker toggled inside the game's work is accounted for here by the
-; work's own steps: the toggle's own instructions are the next half period's
-; time, and the extra a half period that ran out inside the work costs is its
-; own two steps of that period too.
-SW_TOGGLE_OVHD equ 6
-SW_OVER_OVHD equ 2
+; work's own steps: the toggle's own instructions — the speaker driven and the
+; next half period loaded — are the next half period's time, and the overshoot
+; a half period that ran out inside the work costs is carried into it too. A
+; step is the twenty-six T-states of SNC_SPEND.
+SW_TOGGLE_OVHD equ 8
 SNDCORE:
   ld (SND_SL),a          ; the steps this slice may spend
 SNC_LOOP:
@@ -352,7 +352,14 @@ SNC_SPEND:
   jr nz,SNC_SPEND
   ret
 SNC_TOGGLE:
-  call SPK
+  ; Toggle the speaker, and start the next half period with the toggle's own
+  ; time taken off it, so the note keeps its pitch. The speaker is driven
+  ; here rather than in a routine of its own: a call and its return were two
+  ; steps of every toggle.
+  ld a,(SPKV)
+  xor 16
+  ld (SPKV),a
+  out (254),a
   ld hl,(SND_DELAY)
   ; The loop that has just played the speaker is the next note's time too: its
   ; steps are taken off the half period that is set here, so the note is heard
@@ -397,13 +404,6 @@ SNP_PLAY:
   exx
   ret
 
-SPK:
-  ld a,(SPKV)
-  xor 16
-  ld (SPKV),a
-  out (254),a
-  ret
-
 ; ---------------------------------------------------- the speaker while the game works
 
 ; The game's own work is the note's own time too: every step of the speaker
@@ -412,62 +412,65 @@ SPK:
 ; frame is waited for. A is the steps of the frame the work has just spent,
 ; counted with the call to this routine and its own instructions. HL' is the
 ; half period still to play and C' says whether the speaker is owned at all.
-; Clobbers af, bc, de and hl; the alternate set is put back as it was.
+; When the speaker is not owned, HL' is 0xFFFF: the steps run it down and SW_OFF
+; puts it back, so a call while the speaker is quiet pays nothing for the
+; check. Clobbers af, bc, de and hl; the alternate set is put back as it was,
+; except the clock's own HL' and C'.
 SNDWORK:
   exx
   ld e,a
   ld d,0
-  ld a,c
-  or a
-  jr z,SW_SKIP
   ; The carry is clear from OR A: the half period is counted down, and when
   ; it has run out the speaker is toggled and the next note loaded. A half
   ; period spent inside the work toggles there and then, with the overshoot
   ; still to wait of the next one, so no part of a note is left out.
+  or a
   sbc hl,de
   jr c,SW_OVER
   jr z,SW_ZERO
   exx
   ret
-SW_SKIP:
-  exx
-  ret
 SW_ZERO:
-  call SW_TOGGLE
+  ; The half period has run out exactly here.
+  ld a,c
+  or a
+  jr z,SW_OFF
+  ld a,(SPKV)
+  xor 16
+  ld (SPKV),a
+  out (254),a
+  ld de,(SND_DELAY)
+  ex de,hl
+  ld de,SW_TOGGLE_OVHD
+  or a
+  sbc hl,de
+  jr nc,SW_ZERO_OK
+  ld hl,1
+SW_ZERO_OK:
   exx
   ret
 SW_OVER:
-  push hl
-  call SW_TOGGLE
-  pop de
+  ; The half period ran out inside the work: HL is the overshoot, negative.
+  ld a,c
+  or a
+  jr z,SW_OFF
+  ld a,(SPKV)
+  xor 16
+  ld (SPKV),a
+  out (254),a
+  ld de,(SND_DELAY)
   add hl,de
-  ld de,SW_OVER_OVHD
+  ld de,SW_TOGGLE_OVHD
   or a
   sbc hl,de
-  bit 7,h
-  jr nz,SW_OVER_ONE
-  ld a,h
-  or l
-  jr nz,SW_OVER_OK
-SW_OVER_ONE:
+  jr nc,SW_OVER_OK
   ld hl,1
 SW_OVER_OK:
   exx
   ret
-SW_TOGGLE:
-  call SPK
-  ld hl,(SND_DELAY)
-  ld de,SW_TOGGLE_OVHD
-  or a
-  sbc hl,de
-  bit 7,h
-  jr nz,SW_TOGGLE_ONE
-  ld a,h
-  or l
-  jr nz,SW_TOGGLE_END
-SW_TOGGLE_ONE:
-  ld hl,1
-SW_TOGGLE_END:
+SW_OFF:
+  ld hl,0xffff
+  exx
   ret
 
 ; A is a border colour 0-7; the speaker bit of SPKV is kept intact.
@@ -513,6 +516,10 @@ PLAYSFX:
   ld a,(SND_ON)
   exx
   ld c,a
+  or a
+  jr nz,PX_NOLEN_ON
+  ld hl,0xffff
+PX_NOLEN_ON:
   exx
   ret
 PX_PLAY:
@@ -554,8 +561,14 @@ SFXTICK:
   ; heard flat for its first note (see PLAYSFX).
   ld a,(SND_ON)
   exx
-  ld hl,0
   ld c,a
+  or a
+  jr nz,SFX_ON
+  ld hl,0xffff
+  jr SFX_DONE
+SFX_ON:
+  ld hl,0
+SFX_DONE:
   exx
   ret
 
@@ -581,7 +594,7 @@ TUNESTART:
   or a
   jr nz,TS_GO
   exx
-  ld hl,0
+  ld hl,0xffff
   ld c,0
   exx
   ret
@@ -640,7 +653,7 @@ TL_STOP:
   ; A tune that has run to its end is no sound of its own any more: the
   ; speaker is left alone until another tune or an effect takes it.
   exx
-  ld hl,0
+  ld hl,0xffff
   ld c,0
   exx
   ret
