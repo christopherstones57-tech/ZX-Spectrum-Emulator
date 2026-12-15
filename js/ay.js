@@ -116,7 +116,12 @@ export class AY {
       sum += gate ? vol : 0;
     }
 
-    this.out = (sum / 45) * 2 - 1;
+    // The chip's output is a level of current, and nought when no channel is
+    // sounding: read as a swing about nought instead, an AY left at its reset
+    // state made every sample of a 128K a -1, which the card's DC blocker had to
+    // take away and which held the machine's beeper down against the bottom of
+    // the sample.
+    this.out = sum / 45;
     return this.out;
   }
 
