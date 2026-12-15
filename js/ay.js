@@ -88,13 +88,15 @@ export class AY {
       if (++guard > 512) break;
     }
 
-    // Envelope generator.
+    // Envelope generator: sixteen steps, each 16 * period AY clocks: the
+    // envelope cycle is 256 * period clocks, as the chip's datasheet gives it,
+    // and a period of nought is half the one of a period of 1.
     let eperiod = r[11] | (r[12] << 8);
-    if (eperiod === 0) eperiod = 1;
+    if (eperiod === 0) eperiod = 0.5;
     this.envCount -= ticks;
     guard = 0;
     while (this.envCount <= 0) {
-      this.envCount += eperiod * 256;
+      this.envCount += eperiod * 16;
       this.envTick();
       if (++guard > 64) break;
     }
@@ -111,8 +113,12 @@ export class AY {
       else if (!toneEnabled) gate = this.noiseOut;
       else gate = ch.out & this.noiseOut;
 
-      let vol = r[8 + c] & 0x0f;
-      if (vol & 0x10) vol = this.envVol & 0x0f; // envelope-driven volume
+      // Bit 4 of the volume register hands the channel to the envelope, and
+      // the low four bits are the level it is otherwise held at: tested on the
+      // masked nibble, bit 4 was never seen and a note the game gave to the
+      // envelope was held at whatever the low nibble happened to say.
+      const raw = r[8 + c];
+      const vol = (raw & 0x10) ? (this.envVol & 0x0f) : (raw & 0x0f);
       sum += gate ? vol : 0;
     }
 
@@ -125,6 +131,12 @@ export class AY {
     return this.out;
   }
 
+  // The shape's bits: bit 3 continues, bit 2 attacks, bit 1 alternates, bit 0
+  // holds. A shape that does not continue, one that holds, and one that
+  // alternates and holds all run their first pass and then stay where it ended
+  // (the envelope's hold is taken before its alternate, as a held shape is not
+  // turned back); an alternating shape turns back, and one that repeats starts
+  // its pass over again.
   envTick() {
     if (this.envHold) return;
     const shape = this.regs[13] & 0x0f;
@@ -141,14 +153,14 @@ export class AY {
 
     let v = this.envVol + this.envDir;
     if (v > 15 || v < 0) {
-      if (alternate) {
+      if (!cont || hold) {
+        this.envHold = true;
+        v = attack ? 15 : 0;
+      } else if (alternate) {
         this.envDir = -this.envDir;
         v = this.envDir > 0 ? 0 : 15;
-      } else if (cont || (!hold && false)) {
-        v = attack ? 0 : 15;
       } else {
-        v = v > 15 ? 15 : 0;
-        this.envHold = true;
+        v = attack ? 0 : 15;
       }
     }
     this.envVol = v;

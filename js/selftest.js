@@ -463,12 +463,18 @@ check('The beeper is heard in the samples the machine makes', () => {
 check("The card's queue hands back what it was given", () => {
   const card = new AudioOutput();
   // The card's own rate is the browser's, so the queue's length is its own: the
-  // samples written are the samples pulled whatever the rate it is given.
-  for (let i = 0; i < 480; i++) card.write(i % 2 ? 1 : -1);
+  // samples written are the samples pulled whatever the rate it is given. The
+  // tone written is a square wave of the notes the games play, which the card's
+  // low pass keeps; a sample at the card's own Nyquist is a harmonic its low
+  // pass takes away, and is not what a note is made of.
+  const half = Math.max(1, Math.round(card.sampleRate / 200)); // 100 Hz, a note
+  for (let i = 0; i < 480; i++) card.write((Math.floor(i / half) & 1) ? 1 : -1);
   eq(card.buffered() > 0, true, 'the queue holds samples: ' + card.buffered());
   const out = new Float32Array(480);
   card.pump(out);
-  eq(Math.abs(out[0]) > 0.2, true, 'the first sample played: ' + out[0]);
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+  eq(peak > 0.05, true, 'the tone the queue played: ' + peak.toFixed(3));
   eq(card.stats.missing, 0, 'samples missing: ' + card.stats.missing);
 });
 

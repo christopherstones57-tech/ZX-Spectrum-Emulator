@@ -5,10 +5,8 @@ portrait or landscape.
 
 ## Getting started
 
-The app opens on a splash: the maker's name in letters of every colour over a
-starburst of gold, and beneath it the note that Amstrad gave its permission in
-1999 to distribute the boot ROMs. The splash stays until a key or a tap, so it is
-read at any pace, and the key that clears it is not typed into the machine.
+The app opens straight on the machine: there is no splash over it, so the
+picture and the controls are there at once.
 
 The emulator brings no ROM of its own, so it opens blank — a black screen with a
 white border — and it stays blank until a Sinclair ROM is imported: no picture,
@@ -91,7 +89,12 @@ once instead of picked out of the Files app every time.
    and the search box narrows a long list.
 4. **IMPORT SHIPPED GAMES** puts the game that comes with the emulator in the
    library — its tape and its two snapshots, which run on a 48K and a 128 alike —
-   so it is played without the Files app.
+   so it is played without the Files app. The game is built from its own project
+   by the game maker's engine it is made with, rather than kept as an export an
+   older engine made, and a game left in the library or in the machine's tape by
+   an older engine is built again when the app opens: an older export keeps the
+   bugs its engine had — sprites off the picture for a frame at a time, and a
+   tune that is sharp and chopped.
 5. **REMOVE ALL GAMES** empties the library — the whole folder was imported by
    mistake, say. It is offered only once the library holds something, and it asks
    for a second tap within a few seconds before anything is removed, since the

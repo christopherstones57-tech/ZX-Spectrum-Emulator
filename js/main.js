@@ -796,15 +796,24 @@ function afterSnapshot() {
 // A folder of games is imported once and kept in IndexedDB, so a game is loaded
 // by name from the library instead of through the Files app every time.
 const GAME_EXTS = ['tap', 'tzx', 'sna', 'z80'];
-// The game the emulator comes with, beside the page: the game that runs on a 48K
-// and a 128 alike, as its tape and as its two snapshots, one for each machine.
-// They are fetched and kept in the library, so the game does not have to be
-// passed through the Files app to be played.
-const SHIPPED_GAMES = [
-  '48k and 128k games/chick-in-heaven.tap',
-  '48k and 128k games/chick-in-heaven.sna',
-  '48k and 128k games/chick-in-heaven.z80'
-];
+// The game the emulator comes with is built from its project by the game
+// maker's own engine (js/shipped.js), so its tape and its two snapshots are the
+// ones that engine makes now rather than an older export: an older export kept
+// the bugs that engine had — the sprites off the picture for a frame at a time,
+// and a tune that was sharp and chopped — and a library or a tape that holds one
+// is built again. They are kept in the library, so the game is picked from the
+// list like any other: one that is already there, by its name, is replaced
+// rather than doubled, since the game built now is no longer the size the older
+// export was.
+const SHIPPED_NAMES = ['chick-in-heaven.tap', 'chick-in-heaven.z80', 'chick-in-heaven.sna'];
+
+// The game's three files, built once for the page: the game maker's engine is
+// brought in only when the game is asked for, so a page that never imports it
+// does not carry it.
+async function shippedFiles() {
+  const { buildShippedGames } = await import('./shipped.js');
+  return buildShippedGames();
+}
 // A long list is narrowed with the search box rather than scrolled: every row is
 // a few elements, and a phone redraws them on each letter typed.
 const LIBRARY_MAX_ROWS = 60;
@@ -1027,55 +1036,140 @@ async function importGames(files) {
   toast(parts.join(' · ') || 'Nothing imported');
 }
 
-// The games that come with the emulator are fetched from beside the page and kept
-// in the library, so they are picked from the list like any other: one that is
-// already there, by name and size, is replaced rather than doubled.
-async function importShippedGames() {
-  if (importing) { toast('Still importing the last folder'); return; }
+// The game the emulator comes with, as the engine makes it: the library's build
+// of it is marked in its own store, so a game built by this code is not built
+// again on every start. It is raised whenever the engine or the game's project
+// with it changes the files that are built.
+const SHIPPED_BUILD = 1;
+
+/** True when two files hold the same bytes. */
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// A built game's files, stored in the library: one that is already there, by
+// its name, takes the new bytes and keeps its id, and any copy of it an older
+// build left beside it is removed, so the game is in the library once. The
+// tape the machine was left holding carries the same name, and it is the same
+// old export: it is given the new bytes too, so the machine loads the game the
+// engine makes now.
+async function storeShippedFiles(files) {
   let known = [];
   try {
     known = await store.listGames();
   } catch (err) {
-    toast('The library needs IndexedDB, which this browser has not');
-    return;
+    throw new Error('The library needs IndexedDB, which this browser has not');
   }
   const byName = new Map();
-  for (const g of known) byName.set(g.name + '|' + g.size, g);
-  importing = true;
+  for (const g of known) {
+    if (!byName.has(g.name)) byName.set(g.name, []);
+    byName.get(g.name).push(g);
+  }
+  let tape = null;
+  try { tape = await store.kvGet('tape'); } catch (err) { tape = null; }
   let added = 0;
   let replaced = 0;
   let failed = 0;
-  const info = $('game-info');
-  for (let i = 0; i < SHIPPED_GAMES.length; i++) {
-    const path = SHIPPED_GAMES[i];
-    const name = path.split('/').pop();
-    info.textContent = 'Importing ' + (i + 1) + ' of ' + SHIPPED_GAMES.length + ' · ' + name;
+  for (const file of files) {
+    const olds = byName.get(file.name) || [];
+    const keep = olds[0] || null;
+    const meta = {
+      id: keep ? keep.id : 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: file.name,
+      ext: gameExt(file.name),
+      size: file.bytes.byteLength,
+      date: Date.now()
+    };
     try {
-      const res = await fetch(encodeURI(path));
-      if (!res.ok) throw new Error('not found');
-      const buf = await res.arrayBuffer();
-      const old = byName.get(name + '|' + buf.byteLength);
-      const meta = {
-        id: old ? old.id : 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        name,
-        ext: gameExt(name),
-        size: buf.byteLength,
-        date: Date.now()
-      };
-      await store.putGame(meta, buf);
-      byName.set(meta.name + '|' + meta.size, meta);
-      if (old) replaced++; else added++;
+      await store.putGame(meta, file.bytes);
+      if (keep) replaced++; else added++;
     } catch (err) {
       failed++;
+      continue;
+    }
+    for (let i = 1; i < olds.length; i++) {
+      try { await store.deleteGame(olds[i].id); } catch (err) { /* the copy goes anyway */ }
+    }
+    if (tape && tape.name === file.name) {
+      let same = false;
+      if (tape.bytes) {
+        try { same = sameBytes(new Uint8Array(tape.bytes), file.bytes); } catch (err) { same = false; }
+      }
+      if (!same) {
+        try {
+          await store.kvSet('tape', { name: file.name, bytes: file.bytes });
+          machine.tape.loadTAP(file.bytes, file.name);
+          updateTapeUI();
+          toast('The tape in the machine is the game built now — load it again');
+        } catch (err) { /* the tape stays as it was */ }
+      }
     }
   }
+  return { added, replaced, failed };
+}
+
+// The game is built from its project by the game maker's own engine and kept
+// in the library, so it is picked from the list like any other: one that is
+// already there, by its name, is replaced rather than doubled, since the game
+// built now is no longer the size an older export was.
+async function importShippedGames() {
+  if (importing) { toast('Still importing the last folder'); return; }
+  importing = true;
+  const info = $('game-info');
+  info.textContent = 'Building the game the emulator comes with…';
+  let files;
+  try {
+    files = await shippedFiles();
+  } catch (err) {
+    importing = false;
+    info.textContent = '';
+    toast('The game could not be built: ' + (err && err.message ? err.message : err));
+    return;
+  }
+  let counts;
+  try {
+    counts = await storeShippedFiles(files);
+  } catch (err) {
+    importing = false;
+    info.textContent = '';
+    toast(err.message || 'The game could not be stored');
+    return;
+  }
   importing = false;
+  try { await store.kvSet('shippedBuild', SHIPPED_BUILD); } catch (err) { /* built again next time */ }
   await refreshGameList();
   const parts = [];
-  if (added) parts.push(added + (added === 1 ? ' game' : ' games') + ' imported');
-  if (replaced) parts.push(replaced + ' replaced');
-  if (failed) parts.push(failed + ' could not be read');
+  if (counts.added) parts.push(counts.added + (counts.added === 1 ? ' game' : ' games') + ' imported');
+  if (counts.replaced) parts.push(counts.replaced + ' replaced');
+  if (counts.failed) parts.push(counts.failed + ' could not be stored');
   toast(parts.join(' · ') || 'Nothing to import');
+}
+
+// A library left by an older export of the game is built again as soon as the
+// app opens, without a tap: an older export keeps the bugs its engine had — an
+// animated picture that flickers, and a tune that is sharp and chopped — and
+// the library's copy is the game the engine makes now once this has run. An
+// engine that cannot build the game leaves the library as it was.
+async function refreshShippedGames() {
+  let known = [];
+  try { known = await store.listGames(); } catch (err) { return; }
+  if (!known.some((g) => SHIPPED_NAMES.indexOf(g.name) >= 0)) return;
+  let built = 0;
+  try { built = await store.kvGet('shippedBuild'); } catch (err) { return; }
+  if (built === SHIPPED_BUILD) return;
+  let files;
+  try {
+    files = await shippedFiles();
+  } catch (err) {
+    return;
+  }
+  try {
+    const counts = await storeShippedFiles(files);
+    await store.kvSet('shippedBuild', SHIPPED_BUILD);
+    if (counts.added || counts.replaced) await refreshGameList();
+  } catch (err) { /* the library stays as it was */ }
 }
 
 // ------------------------------------------------------- typing LOAD ""
@@ -1911,34 +2005,6 @@ function toast(message) {
   toast.timer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
-// ------------------------------------------------------------------- splash
-// The app opens on the splash, which has the maker's name and the permission
-// the boot ROMs are distributed under. It stays until a key or a tap, so the
-// words are read at any pace, and it then fades out and is taken out of the
-// page.
-//
-// The press that clears it is not given to the machine behind it: a key typed at
-// the splash would otherwise land in the ROM the moment the app is open.
-function showSplash() {
-  const splash = $('splash');
-  if (!splash) return;
-  let gone = false;
-  const dismiss = (e) => {
-    if (gone) return;
-    gone = true;
-    if (e && e.type === 'keydown') {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    window.removeEventListener('keydown', dismiss, true);
-    window.removeEventListener('pointerdown', dismiss, true);
-    splash.classList.add('gone');
-    setTimeout(() => splash.remove(), 500);
-  };
-  window.addEventListener('keydown', dismiss, true);
-  window.addEventListener('pointerdown', dismiss, true);
-}
-
 // ------------------------------------------------------------ debug report
 function makeReport() {
   return buildReport({
@@ -2403,11 +2469,13 @@ async function init() {
   // The machine is brought up on the ROMs kept on this device, or blank when
   // none is: nothing of the emulator's own stands in for one.
   bootMachine();
+  // A copy of the game an older export left in the library, or the tape the
+  // machine is holding, is built again by the engine the game is made with now.
+  refreshShippedGames().catch(() => { /* the library stays as it was */ });
 
   rafId = requestAnimationFrame(loop);
   // The timer is only a stand-in for animation frames that iOS stops sending.
   setInterval(watchFrame, 250);
 }
 
-showSplash();
 init();

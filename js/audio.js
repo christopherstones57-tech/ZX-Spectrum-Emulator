@@ -13,6 +13,28 @@ const CUSHION_MS = 80;
 // never settles is one the card must not be left to wait on for good.
 const RESUME_WAIT_MS = 500;
 
+// How loud the machine is heard at the card at full volume: the beeper is a
+// square wave at full scale and an AY's three channels add to it, so the whole
+// of it is brought down to where a phone's speaker is not driven over its own
+// limit, and the volume slider is left to the player above that. A tune at the
+// game's own gain is heard through its own low pass below, which is what makes
+// it heard as the notes it is written as, and not as a scream over the game.
+const OUTPUT_LEVEL = 0.25;
+
+// The top of the notes the games play, in hertz: a square wave is every odd
+// harmonic of a note at once, and a phone's speaker with nothing between it
+// and the card makes those harmonics a buzz. A two-pole low pass at the top of
+// the notes keeps the note and rolls the harmonics above it off, as the game's
+// own player does (js/audio.js of Speccy Forge): one pole passes the third
+// harmonic of the top note only a little lower, so two are kept, twelve
+// decibels an octave above it.
+const TONE_TOP = 2600;
+
+/** One pole's cut-off at the card's rate, for the low pass of TONE_TOP. */
+function toneCut(rate) {
+  return 1 - Math.exp(-2 * Math.PI * TONE_TOP / rate);
+}
+
 /**
  * A tenth of a second of silence, as a WAV: its samples are made here, so no
  * file lies beside the page and nothing of it is heard.
@@ -102,6 +124,8 @@ export class AudioOutput {
     this.dcX = 0;
     this.dcY = 0;
     this.lp = 0;
+    this.lp2 = 0;
+    this.cut = toneCut(48000);
     // What the debug report reads: how often the graph pulled samples, how many
     // it had to leave empty, how many were dropped to catch up, whether the
     // queue ran out, and the longest gap between two pulls — which is how long
@@ -138,6 +162,9 @@ export class AudioOutput {
         try { session.type = 'playback'; } catch (e) { /* the browser keeps its own session */ }
       }
       this.ctx = new Ctx({ latencyHint: 'interactive' });
+      // The low pass is worked out for the rate the card really runs at: a cut
+      // worked out for 48 kHz is not the one a card at 44.1 kHz keeps.
+      this.cut = toneCut(this.ctx.sampleRate);
       // A browser with no session to ask plays the page as ambient sound, which
       // the phone's silent switch mutes: the page's own silent element is played
       // instead, since an element is playback sound in every browser.
@@ -212,9 +239,13 @@ export class AudioOutput {
     const y = x - this.dcX + 0.995 * this.dcY;
     this.dcX = x;
     this.dcY = y;
-    // Low pass at about 9 kHz
-    this.lp += (y - this.lp) * 0.7;
-    ring[this.writePos] = this.lp;
+    // Two poles at TONE_TOP: a square wave is every odd harmonic of the note
+    // at once, so the harmonics above the notes are rolled off and the note is
+    // heard as a note rather than as a buzz over the game.
+    const cut = this.cut;
+    this.lp += (y - this.lp) * cut;
+    this.lp2 += (this.lp - this.lp2) * cut;
+    ring[this.writePos] = this.lp2 * OUTPUT_LEVEL;
     this.writePos = (this.writePos + 1) % ring.length;
     if (this.writePos === this.readPos) {
       // Overrun: drop the oldest sample.
@@ -262,7 +293,7 @@ export class AudioOutput {
   // makes from now on is what is heard, a cushion of silence ahead of it.
   flush() {
     this.readPos = this.writePos;
-    this.dcX = 0; this.dcY = 0; this.lp = 0;
+    this.dcX = 0; this.dcY = 0; this.lp = 0; this.lp2 = 0;
     this.prime();
   }
 
