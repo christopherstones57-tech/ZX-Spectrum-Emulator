@@ -65,11 +65,14 @@ export class DebugLog {
 
   // One animation frame, or one turn of the timer that stands in for animation
   // frames iOS has stopped sending: the gap it waited for, what it cost, and
-  // what the machine did in it.
-  record(now, busy, frames, warped, drawn, hidden, behind, byTimer) {
+  // what the machine did in it. `raced` is the time this turn spent racing a
+  // tape load, which is no second of play: the next gap is measured from the
+  // race's end, so neither the race nor the gap before it is lost from the
+  // time the machine ran in.
+  record(now, busy, frames, warped, drawn, hidden, behind, byTimer, raced) {
     const gap = this.lastNow && this.firstNow ? now - this.lastNow : 0;
     if (!this.firstNow) this.firstNow = now;
-    this.lastNow = now;
+    this.lastNow = now + (raced || 0);
     // A timer's turn is play time as well, and the frames it runs are the
     // machine's, but it is not an animation frame: its gap is no gap between
     // two animation frames, and the frames of animation did not arrive in it.

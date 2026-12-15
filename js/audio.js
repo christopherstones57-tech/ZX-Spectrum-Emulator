@@ -312,6 +312,7 @@ export class AudioOutput {
     if (avail < stats.low) stats.low = avail;
     if (avail > stats.high) stats.high = avail;
     const last = avail > 0 ? ring[(this.writePos - 1 + len) % len] : 0;
+    let short = false;
     for (let i = 0; i < out.length; i++) {
       if (avail > 0) {
         out[i] = ring[this.readPos];
@@ -320,7 +321,15 @@ export class AudioOutput {
       } else {
         out[i] = last * 0.9; // underrun: fade out rather than click
         stats.missing++;
+        short = true;
       }
     }
+    // A pull that ran the queue out is a crack in the sound, and the machine
+    // fills it a frame at a time, which is less than the pull after it asks
+    // for: the cushion is put back here, as it is when the graph starts, so
+    // the pull after this one finds every sample it asks for. Left empty, the
+    // queue cracks again at every pull from here on, until the machine has
+    // made a frame more than a pull takes.
+    if (short) this.prime();
   }
 }

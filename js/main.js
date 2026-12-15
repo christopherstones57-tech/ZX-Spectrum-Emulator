@@ -238,6 +238,15 @@ const FRAME_MS = 69888 / 3500;
 // The most of the clock the machine may owe after a late animation frame: a
 // quarter of a second, which the animation frames after it pay back.
 const MAX_DEBT = FRAME_MS * 12;
+// How far the machine's own clock may be nudged to keep the sound card's queue
+// at its cushion, and how hard a queue that is out of place is nudged back: a
+// queue a frame and a pull off its cushion is what the machine fills and the
+// card pulls by itself, and nothing that close is nudged. A queue further out
+// is nudged in proportion, up to one part in fifty, which brings a quarter of
+// a second of queue back to its cushion in a few seconds and is nothing in the
+// picture meanwhile.
+const PACE_MOST = 0.02;
+const PACE_GAIN = 0.04;
 // Frames run and time spent per second of play: the MENU shows both, so a game
 // that stutters says whether the phone is the limit or something else is.
 const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
@@ -306,16 +315,20 @@ function step(now, byTimer) {
   // The machine's own clock is followed, and the sound card's queue is what
   // keeps it in step with the card: a queue short of its cushion is a machine
   // that has made a moment too little sound, and one over the cushion a machine
-  // that has made too much, so its clock is run a hair fast or slow until the
-  // queue is back where it belongs. The hair is four thousandths, which is
-  // nothing in the picture and keeps the tune whole on a phone whose own clock
-  // does not quite match the machine's.
+  // that has made too much, so its clock is run fast or slow until the queue is
+  // back where it belongs. A queue that is out by a cushion's worth is far
+  // enough to be told from the frame the machine fills and the pull the card
+  // makes, and a queue further out is nudged by how far it is: the nudge of
+  // four thousandths a turn that this was held to at the edge of the cushion
+  // took half a minute to walk back a queue a frame's debt had filled, and the
+  // queue sat at the trim and dropped its samples all that while.
   let pace = 1;
   if (audio.running) {
     const queued = audio.buffered();
     const cushion = audio.cushionSamples();
-    if (queued < cushion * 0.5) pace = 1.004;
-    else if (queued > cushion * 1.5) pace = 0.996;
+    const off = (queued - cushion) / cushion;
+    if (off > 0.5) pace = 1 - Math.min(PACE_MOST, (off - 0.5) * PACE_GAIN);
+    else if (off < -0.5) pace = 1 + Math.min(PACE_MOST, (-off - 0.5) * PACE_GAIN);
   }
   frameAcc += dt * pace;
 
@@ -344,23 +357,31 @@ function step(now, byTimer) {
   // game sitting in a loop of its own is not at the loader's address at all, so
   // nothing is raced behind its back.
   let warped = 0;
+  // The time the race took, which is no second the machine ran in: a load is
+  // raced at the phone's own speed, so those frames are not play and the time
+  // they took is not part of the machine's own fifty a second.
+  let raced = 0;
   if (machine.loading) {
     warping = true;
-    const until = performance.now() + 15;
+    const from = performance.now();
+    const until = from + 15;
     do {
       machine.runFrame();
       tickFrameWaiters();
       warped++;
     } while (machine.loading && warped < 1000 && performance.now() < until);
     warping = false;
+    raced = performance.now() - from;
+    // The clock the next turn is measured from is moved past the race: left
+    // where this turn began, the next turn would be given the race's time as
+    // well and pay it to the machine, running the frames and writing the
+    // samples of a load that was never played — which fills the queue to where
+    // it is trimmed, and the report reads the machine as making more samples a
+    // second than the card asks for, when it was the race that made them.
+    lastFrame += raced;
     // The sound is made for the play clock, not for the warp: start again
-    // from what the machine produces from now on. The load is no second of
-    // play either, so the report leaves its time out of the rates it counts.
+    // from what the machine produces from now on.
     audio.flush();
-    // What the machine was owed is still owed: the warp is no reason to throw
-    // away the clock, which would lose a frame of the machine for every tick a
-    // load lasts, and the card would then run short of the samples it pulls.
-    debug.idle();
     // A load raced at the phone's speed is no second of the machine's own play
     // either, so it is not counted as the speed the machine runs at.
     resetSpeed();
@@ -394,8 +415,11 @@ function step(now, byTimer) {
   }
   if (machine.tapeWanted) tapeHint();
   const busy = performance.now() - t0;
-  debug.record(now, busy, frames, warped, drawn, covered, behind, byTimer);
-  updateSpeed(busy, frames, now);
+  // The race is no second of play: the report measures the next gap from the
+  // race's end, and the machine's next second from there too, so a load is
+  // neither time the machine ran in nor time the card was asked for sound in.
+  debug.record(now, busy, frames, warped, drawn, covered, behind, byTimer, raced);
+  updateSpeed(busy, frames, now + raced);
 }
 
 function updateSpeed(busy, frames, now) {
