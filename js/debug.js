@@ -63,13 +63,17 @@ export class DebugLog {
     this.playMs = 0;
   }
 
-  // One animation frame: the gap it waited for, what it cost, and what the
-  // machine did in it.
-  record(now, busy, frames, warped, drawn, hidden, behind) {
+  // One animation frame, or one turn of the timer that stands in for animation
+  // frames iOS has stopped sending: the gap it waited for, what it cost, and
+  // what the machine did in it.
+  record(now, busy, frames, warped, drawn, hidden, behind, byTimer) {
     const gap = this.lastNow && this.firstNow ? now - this.lastNow : 0;
     if (!this.firstNow) this.firstNow = now;
     this.lastNow = now;
-    this.ticks++;
+    // A timer's turn is play time as well, and the frames it runs are the
+    // machine's, but it is not an animation frame: its gap is no gap between
+    // two animation frames, and the frames of animation did not arrive in it.
+    if (!byTimer) this.ticks++;
     this.frames += frames;
     if (warped) this.warps++;
     if (drawn) this.drawn++;
@@ -83,14 +87,15 @@ export class DebugLog {
     // same picture twice, which is what judder is made of on a 60 Hz screen.
     if (!frames) this.empty++;
     if (gap > 0) {
-      push(this.rafMs, gap);
+      if (!byTimer) push(this.rafMs, gap);
       this.playMs += gap;
     }
     push(this.loopMs, busy);
   }
 
   // The timer that stands in for animation frames while iOS has stopped sending
-  // them: the picture then only changes when it fires.
+  // them: the clock then only turns when it fires, so the sound and the picture
+  // go on between two animation frames that never arrive.
   watch() {
     this.watchTicks++;
   }
@@ -155,7 +160,7 @@ export function buildReport(state) {
     + ' · behind the clock ' + debug.behind + ' · steps of two frames ' + debug.jumped
     + ' · warped ' + debug.warps + ' · while the menu was open ' + debug.hiddenTicks);
   line('  timer ticks ' + debug.watchTicks
-    + ' — used only while animation frames are stopped');
+    + ' — used only while animation frames are late or stopped');
   line('');
   line('SOUND');
   line('  card ' + cardLine(audio, card));

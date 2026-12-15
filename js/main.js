@@ -244,10 +244,37 @@ const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
 let drawerOpen = false;
 let presentCount = 0;
 
+// The animation frames the browser delivers: one turn of the clock each, with
+// the next one asked for at once.
 function loop(now) {
   rafId = requestAnimationFrame(loop);
-  if (!running) { lastFrame = now; frameAcc = 0; debug.idle(); return; }
-  if (paused) { lastFrame = now; frameAcc = 0; debug.idle(); return; }
+  step(now, false);
+}
+
+// iOS can stop calling animation frames while the page is still on screen, and
+// the picture then sits exactly as it was and the sound card is given nothing:
+// the queue runs dry in a cushion of 80 ms and the tune breaks up, which is a
+// game that has stopped playing to the ear however it is running on the screen.
+// A timer stands in for the animation frames meanwhile: it turns the clock for
+// every frame the machine is owed and no animation frame has brought, at the
+// machine's own fifty frames a second, so the game keeps playing and the card
+// keeps being fed. A timer that fires while animation frames arrive on time
+// finds the clock less than a frame old and does nothing, so it costs a
+// subtraction and no frame — and a machine that is paused, or whose page was
+// put away, is left alone.
+function watchFrame() {
+  if (!running || paused) return;
+  const now = performance.now();
+  if (now - lastFrame < FRAME_MS) return;
+  debug.watch();
+  step(now, true);
+}
+
+// One turn of the clock, from an animation frame or from the timer that stands
+// in for them.
+function step(now, byTimer) {
+  if (!running) { if (now > lastFrame) lastFrame = now; frameAcc = 0; debug.idle(); return; }
+  if (paused) { if (now > lastFrame) lastFrame = now; frameAcc = 0; debug.idle(); return; }
 
   tickSchedule();
   sweepPointers();
@@ -263,8 +290,14 @@ function loop(now) {
   // the rest of the hitch for good, and a machine given 95% of the clock runs
   // at 47 frames a second and makes the card 95% of the samples it pulls, which
   // is a tune that breaks up and a game that plays slow.
-  const dt = Math.min(now - lastFrame, MAX_DEBT);
-  lastFrame = now;
+  // A timer's turn and an animation frame's are on the same clock, but the
+  // timer's is the moment it runs and an animation frame's is the moment its
+  // frame was made, which can be a hair earlier: a clock set back by that hair
+  // counts the same moment twice, and the machine then makes a sample and more
+  // for every second the card pulls, so the queue fills to where it is trimmed
+  // and the samples dropped are heard as a crack. The clock only goes forward.
+  const dt = Math.max(0, Math.min(now - lastFrame, MAX_DEBT));
+  if (now > lastFrame) lastFrame = now;
   // The machine's own clock is followed, and the sound card's queue is what
   // keeps it in step with the card: a queue short of its cushion is a machine
   // that has made a moment too little sound, and one over the cushion a machine
@@ -319,7 +352,9 @@ function loop(now) {
     // from what the machine produces from now on. The load is no second of
     // play either, so the report leaves its time out of the rates it counts.
     audio.flush();
-    frameAcc = 0;
+    // What the machine was owed is still owed: the warp is no reason to throw
+    // away the clock, which would lose a frame of the machine for every tick a
+    // load lasts, and the card would then run short of the samples it pulls.
     debug.idle();
     // A load raced at the phone's speed is no second of the machine's own play
     // either, so it is not counted as the speed the machine runs at.
@@ -354,7 +389,7 @@ function loop(now) {
   }
   if (machine.tapeWanted) tapeHint();
   const busy = performance.now() - t0;
-  debug.record(now, busy, frames, warped, drawn, covered, behind);
+  debug.record(now, busy, frames, warped, drawn, covered, behind, byTimer);
   updateSpeed(busy, frames, now);
 }
 
@@ -419,23 +454,6 @@ function hex2(v) {
 function hex4(v) {
   const s = v.toString(16).toUpperCase();
   return '0000'.slice(s.length) + s;
-}
-
-// iOS can stop calling animation frames while the page is still on screen, and
-// the picture then sits exactly as it was. The machine is run from a timer
-// meanwhile, so a game keeps going instead of waiting for the next frame
-// callback to happen to arrive.
-function watchFrame() {
-  if (!running || paused) return;
-  if (performance.now() - lastFrame < 320) return;
-  debug.watch();
-  lastFrame = performance.now();
-  frameAcc = 0;
-  tickSchedule();
-  machine.runFrame();
-  tickFrameWaiters();
-  present();
-  updateTapeChip();
 }
 
 // Stopping and starting the machine from one place: a machine started again has
@@ -2484,8 +2502,12 @@ async function init() {
   refreshShippedGames().catch(() => { /* the library stays as it was */ });
 
   rafId = requestAnimationFrame(loop);
-  // The timer is only a stand-in for animation frames that iOS stops sending.
-  setInterval(watchFrame, 250);
+  // The timer is only a stand-in for animation frames that iOS stops sending,
+  // and it asks twice a frame: a timer slower than that would let a frame fall
+  // due and wait to be run, and the machine would owe the card the difference
+  // at every tick. Half a frame is what the queue is kept ahead by and more,
+  // so a frame run within half a frame of falling due is a queue never short.
+  setInterval(watchFrame, FRAME_MS / 2);
 }
 
 init();
