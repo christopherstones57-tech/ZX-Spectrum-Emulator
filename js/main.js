@@ -202,15 +202,31 @@ function present() {
 // when the page goes away and with the ringers off, and gives it a state of its
 // own while it is interrupted, and a graph left in either plays nothing at all.
 // Asking every time costs nothing while it is running.
+//
+// A card is made by a tap and never by a timer. iOS starts a card made outside a
+// gesture asleep, and only a tap wakes it — so a card the loop makes is a card
+// that is never heard again, and a game with no sound at all however it writes
+// the speaker. The coalescing timer of the loop only asks a card that is already
+// there to come back; every button, the stick and the picture make it.
 let lastAudioTry = 0;
 
+/** The card's own rate, so the machine makes a sample for every one it pulls. */
+function noteCardRate() {
+  if (!audio.ctx) return;
+  machine.sampleRate = audio.ctx.sampleRate;
+  machine.tsPerSample = 3500000 / audio.ctx.sampleRate;
+}
+
+/** Start the sound: a tap's way in, since iOS gives a page sound only from one. */
 function ensureAudio() {
   if (audio.ctx && audio.ctx.state === 'running') return;
-  audio.start().then(() => {
-    if (!audio.ctx) return;
-    machine.sampleRate = audio.ctx.sampleRate;
-    machine.tsPerSample = 3500000 / audio.ctx.sampleRate;
-  }).catch(() => {});
+  audio.start().then(noteCardRate).catch(() => {});
+}
+
+/** Ask a card that is already made to come back, from the loop: it makes none. */
+function resumeAudio() {
+  if (!audio.ctx || audio.ctx.state === 'running') return;
+  audio.start().then(noteCardRate).catch(() => {});
 }
 
 // ---------------------------------------------------------------- the loop
@@ -305,9 +321,11 @@ function loop(now) {
   if (audio.running) audio.trim(audio.sampleRate * 0.25);
   else if (now - lastAudioTry > 1000) {
     // A suspended sound card plays nothing, and it comes back on a tap: it is
-    // asked again once a second so the game is not left silent for good.
+    // asked again once a second so the game is not left silent for good. The
+    // card itself is never made here: a card the loop makes is one iOS starts
+    // asleep, and one that only a tap can wake (see ensureAudio).
     lastAudioTry = now;
-    ensureAudio();
+    resumeAudio();
   }
 
   let drawn = false;

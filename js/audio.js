@@ -8,6 +8,11 @@
 // a pull always finds every sample it asks for, however late the last frame was.
 const CUSHION_MS = 80;
 
+// How long one resume is waited on before another is asked for: iOS keeps the
+// promise pending until the phone gives the page its sound back, so a wait that
+// never settles is one the card must not be left to wait on for good.
+const RESUME_WAIT_MS = 500;
+
 /**
  * A tenth of a second of silence, as a WAV: its samples are made here, so no
  * file lies beside the page and nothing of it is heard.
@@ -84,6 +89,7 @@ export class AudioOutput {
     // Whether the card has been asked to come back and has not said yet, which
     // keeps a tap from asking it again while the phone has the sound.
     this.resuming = false;
+    this.resumedAt = 0;
     this.ring = new Float32Array(48000 * 4);
     this.writePos = 0;
     this.readPos = 0;
@@ -165,15 +171,25 @@ export class AudioOutput {
     // it was never asked to come back: every state that is not running is resumed
     // here. What the machine wrote while the card was away is dropped, since the
     // sound would otherwise come back seconds behind the picture.
-    if (this.ctx.state !== 'running' && !this.resuming) {
+    if (this.ctx.state !== 'running') {
       // A card that is interrupted keeps its resume pending until the phone gives
-      // the sound back, and a finger on the stick asks for it again every time: one
-      // wait is kept, and the promise that ends it is the one that starts the
-      // sound, so what was queued meanwhile is dropped then.
-      this.resuming = true;
-      try { await this.ctx.resume(); } catch (e) { /* ignore */ }
-      this.resuming = false;
-      if (this.ctx.state === 'running') this.flush();
+      // the sound back, and a finger on the stick asks for it again every time:
+      // one wait is kept, and the promise that ends it is the one that starts the
+      // sound, so what was queued meanwhile is dropped then. A wait that never
+      // settles is asked again after a moment, though: one kept for good would
+      // leave the card asleep for good, which is a game with no sound at all.
+      const waiting = this.resuming && performance.now() - this.resumedAt < RESUME_WAIT_MS;
+      if (!waiting) {
+        this.resuming = true;
+        this.resumedAt = performance.now();
+        // The page's silent element is what holds the session as playback sound,
+        // and iOS stops it with the page: it is asked for again from this tap,
+        // which is the only way a page's sound is given back.
+        keepTheSession();
+        try { await this.ctx.resume(); } catch (e) { /* ignore */ }
+        this.resuming = false;
+        if (this.ctx.state === 'running') this.flush();
+      }
     }
     return true;
   }
