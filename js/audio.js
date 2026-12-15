@@ -55,6 +55,14 @@ export class AudioOutput {
     if (!this.ctx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return false;
+      // iOS plays a page's sound as ambient sound unless it asks for playback,
+      // and ambient sound is what the phone's silent switch leaves alone: the
+      // graph is made as playback sound, so a phone on silent is not a game
+      // that has stopped writing the beeper.
+      const session = navigator.audioSession;
+      if (session && session.type !== 'playback') {
+        try { session.type = 'playback'; } catch (e) { /* the browser keeps its own session */ }
+      }
       this.ctx = new Ctx({ latencyHint: 'interactive' });
       const size = 1024;
       this.node = this.ctx.createScriptProcessor
