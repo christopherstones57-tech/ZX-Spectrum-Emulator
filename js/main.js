@@ -235,6 +235,9 @@ let rafId = 0;
 // exactly this keeps the sound and the picture in step, instead of the picture
 // slowly getting ahead of a sound card that is fed 48,000 samples a second.
 const FRAME_MS = 69888 / 3500;
+// The most of the clock the machine may owe after a late animation frame: a
+// quarter of a second, which the animation frames after it pay back.
+const MAX_DEBT = FRAME_MS * 12;
 // Frames run and time spent per second of play: the MENU shows both, so a game
 // that stutters says whether the phone is the limit or something else is.
 const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
@@ -253,7 +256,14 @@ function loop(now) {
   // queued: iOS stops and restarts an audio graph on its own (an interrupted
   // session, the silent switch), and a machine that waits for it freezes for
   // as long as it takes, while a full buffer turns into seconds of delay.
-  const dt = Math.min(now - lastFrame, FRAME_MS * 3);
+  // A late animation frame is time the machine is owed, not time to throw
+  // away: a callback that arrives 90 ms after the last one (a hitch the phone
+  // makes a few times a second) is followed by the frames it waited for, paid
+  // back over the next few ticks. Keeping only three frames of it here loses
+  // the rest of the hitch for good, and a machine given 95% of the clock runs
+  // at 47 frames a second and makes the card 95% of the samples it pulls, which
+  // is a tune that breaks up and a game that plays slow.
+  const dt = Math.min(now - lastFrame, MAX_DEBT);
   lastFrame = now;
   // The machine's own clock is followed, and the sound card's queue is what
   // keeps it in step with the card: a queue short of its cushion is a machine
@@ -287,7 +297,7 @@ function loop(now) {
   // hundredth of the sound it should, and the card then runs dry. Only a phone
   // that cannot keep up at all would never pay the debt back, so a quarter of a
   // second of it is all that is kept.
-  if (frameAcc > FRAME_MS * 12) frameAcc = FRAME_MS * 12;
+  if (frameAcc > MAX_DEBT) frameAcc = MAX_DEBT;
 
   // A load is the CPU waiting for edges the tape already holds: while the ROM
   // is in its loader the machine goes at whatever speed the phone can give, so a
