@@ -214,6 +214,28 @@ button {
 /* The picture is dragged to follow the action, so it takes the gesture itself. */
 #stage.zoomed { touch-action: none; }
 
+/* The live numbers over the picture, which the menu's switch puts there: a
+   fixed-pitch line in the corner the border leaves empty, over the picture and
+   under nothing else, taking no tap so the game is played through it. */
+.hud {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  margin: 0;
+  padding: 4px 7px;
+  max-width: calc(100% - 56px);
+  border-radius: 7px;
+  background: rgba(8, 8, 12, 0.74);
+  border: 1px solid rgba(38, 38, 54, 0.8);
+  color: #c8c8dc;
+  font-family: ui-monospace, Menlo, Courier, monospace;
+  font-size: 9.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
 #screen-frame {
   position: relative;
   display: block;

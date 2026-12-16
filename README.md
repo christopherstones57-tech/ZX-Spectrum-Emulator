@@ -148,28 +148,42 @@ another link has a library and save states of its own.
 
 **MENU → Debug → DEBUG REPORT** takes the numbers the emulator keeps — how often
 animation frames arrive and what each one costs, how many machine frames run in a
-second, and what the sound card is given against what the machine makes — and
-shows them in the menu. **COPY REPORT** puts the same text on the clipboard,
-ready to paste where it can be read; where the clipboard is refused, the text is
-left selected in the box for a long press. The report is taken while the game
-runs, so it is taken at the moment the game stutters or goes quiet. **SELF TEST**
-beside it runs the same 56 checks over the CPU, the ULA, the tape, the AY, the
-snapshots, the ROMs, the sound and the machine that `selftest.html` runs, and lists them in
-the same box — a machine that is stopped or wrong says so there.
+second and how many the clock owed and lost, and what the sound card is given
+against what the machine makes — and shows them in the menu. **COPY REPORT** puts
+the same text on the clipboard, ready to paste where it can be read; where the
+clipboard is refused, the text is left selected in the box for a long press. The
+report is taken while the game runs, so it is taken at the moment the game
+stutters or goes quiet. **SELF TEST** beside it runs the same 58 checks over the
+CPU, the ULA, the tape, the AY, the snapshots, the ROMs, the sound and the
+machine that `selftest.html` runs, and lists them in the same box — a machine
+that is stopped or wrong says so there.
 
-Two of its lines say which part is behind it. Frames well under 50 a second, or a
-loop costing more than a frame: the phone is the limit, and the music goes with
-the samples the machine does not get to make. Frames at 50 a second with the music
-stopped: the game itself stopped writing the AY sound chip, and the channel
-registers the report lists say with which write it did — a 48K has no AY at all,
-so its tune is the beeper's flips a second, and none of them is a tune that has
-stopped. The sound card's own lines are what is heard through it: samples missing
-with the queue short is a sound that broke up in the card, and the cushion it is
-kept ahead by is what stops a pull of samples finding it empty. Every rate it
-gives is a second of play, which is the time the machine ran in — a pause, a page
-left away and a tape load it raced are not a phone that is too slow — and a card
-the report calls interrupted is iOS holding the sound away from the page, a call
-or another app on the phone, which nothing is heard through until it is given back.
+**Live stats over the picture**, the switch above the buttons, puts the last
+second's numbers over the picture itself: ticks and machine frames a second, the
+samples the machine made against the ones the card asks for, the queue at that
+moment, and how many pulls found it short. The report is read out of the menu
+afterwards and says the rest of it.
+
+Its **DIAGNOSIS** lines are worked out from the numbers above them rather than
+read off a legend, and each names one part and how far behind it is. Frames well
+under 50 a second, or a loop costing more than a frame, is the phone: the music
+goes with the samples the machine does not get to make. A machine short of the
+fifty a second its own clock owes says which of the three took the frames —
+a gap longer than the quarter of a second the loop keeps, a debt longer than the
+same, or the clocks dropped at a pause or a boot — and each frame lost is the
+samples the card is not given. A machine that makes fewer samples a second than
+the card asks for drains the queue by the difference, and the cushion of silence
+it is kept ahead by is what stops a pull finding it empty until that drains it.
+Samples missing with the queue short is the crack the ear hears, and the lines
+beside it say what was put back or dropped around it. A card the report calls
+away is iOS holding the sound away from the page — a call or another app on the
+phone — which nothing is heard through until it is given back. And a tune that
+has stopped is in the last lines: the AY written to, or the beeper's flips a
+second on a 48K, which has no AY at all. Every rate it gives is a second of
+play, which is the time the machine ran in — a pause, a page left away and a
+tape load it raced are not a phone that is too slow — and **LAST SECONDS**
+lists the last eight of them, so a drift the whole run's average hides is read
+as the second it happened in.
 
 ## What is emulated
 
@@ -191,5 +205,5 @@ or another app on the phone, which nothing is heard through until it is given ba
   border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 56 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
+`selftest.html` runs 58 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
 sound and machine code, and reports pass or fail in the page.

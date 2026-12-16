@@ -3,7 +3,7 @@
 import { Machine, RASTER_W, RASTER_H, romKind } from './machine.js';
 import { SpectrumKeyboard, KEYBOARD_ROWS, KEY_BY_ID, loadSequence, physicalKey } from './keys.js';
 import { AudioOutput } from './audio.js';
-import { DebugLog, buildReport } from './debug.js';
+import { DebugLog, buildReport, buildHud } from './debug.js';
 import { loadSNA, loadZ80 } from './snapshot.js';
 import * as store from './storage.js';
 
@@ -73,7 +73,8 @@ const settings = {
   volume: 0.8,
   crop: false,
   scanlines: false,
-  wake: true
+  wake: true,
+  hud: false
 };
 
 let rom48 = null;
@@ -83,6 +84,11 @@ let rom128Bad = false;
 let currentGame = '';
 let running = false;
 let paused = false;
+// When the machine was paused, which the report counts apart from play time.
+let pausedAt = 0;
+// When the live line over the picture was last written, so it costs the loop
+// nothing at every frame of the machine.
+let lastHudAt = 0;
 // A machine paused because the page went away is started again by itself: the
 // person only left the app for a moment and did not press PAUSE.
 let pausedByHide = false;
@@ -285,8 +291,14 @@ function watchFrame() {
 // One turn of the clock, from an animation frame or from the timer that stands
 // in for them.
 function step(now, byTimer) {
-  if (!running) { if (now > lastFrame) lastFrame = now; frameAcc = 0; debug.idle(); return; }
-  if (paused) { if (now > lastFrame) lastFrame = now; frameAcc = 0; debug.idle(); return; }
+  // The live line over the picture is written a few times a second, whatever
+  // the machine is doing, since it says that the machine is paused as well.
+  if (now - lastHudAt > 250) {
+    lastHudAt = now;
+    updateHud();
+  }
+  if (!running) { loseHere(now); return; }
+  if (paused) { loseHere(now); return; }
 
   tickSchedule();
   sweepPointers();
@@ -308,7 +320,12 @@ function step(now, byTimer) {
   // more for every second the card pulls, so the queue fills to where it is
   // trimmed and the samples dropped are heard as a crack. The clock only goes
   // forward, and the guard keeps a hair of a clock that stood still at nought.
-  const dt = Math.max(0, Math.min(now - lastFrame, MAX_DEBT));
+  const wait = now - lastFrame;
+  const dt = Math.max(0, Math.min(wait, MAX_DEBT));
+  // A wait longer than the most that is kept is frames the machine will never
+  // be given: they are counted, since a machine that runs short of its own
+  // fifty a second makes the card fewer samples than it asks for.
+  if (wait > MAX_DEBT) debug.drop((wait - MAX_DEBT) / FRAME_MS, 'gap');
   if (now > lastFrame) lastFrame = now;
   frameAcc += dt;
 
@@ -328,7 +345,10 @@ function step(now, byTimer) {
   // hundredth of the sound it should, and the card then runs dry. Only a phone
   // that cannot keep up at all would never pay the debt back, so a quarter of a
   // second of it is all that is kept.
-  if (frameAcc > MAX_DEBT) frameAcc = MAX_DEBT;
+  if (frameAcc > MAX_DEBT) {
+    debug.drop((frameAcc - MAX_DEBT) / FRAME_MS, 'backlog');
+    frameAcc = MAX_DEBT;
+  }
 
   // A load is the CPU waiting for edges the tape already holds: while the ROM
   // is in its loader the machine goes at whatever speed the phone can give, so a
@@ -368,7 +388,11 @@ function step(now, byTimer) {
   }
 
   // The sound follows the machine; anything more than a quarter of a second
-  // queued is dropped, so what is heard stays with what is seen.
+  // queued is dropped, so what is heard stays with what is seen. Whether the
+  // card is running is counted with the time the machine played: iOS takes the
+  // sound away for a call or another app, and the machine goes on making
+  // samples that nothing is heard through until it is given back.
+  audio.notePlay(audio.running, dt);
   if (audio.running) audio.trim(audio.sampleRate * 0.25);
   else if (now - lastAudioTry > 1000) {
     // A suspended sound card plays nothing, and it comes back on a tap: it is
@@ -399,7 +423,31 @@ function step(now, byTimer) {
   // race's end, and the machine's next second from there too, so a load is
   // neither time the machine ran in nor time the card was asked for sound in.
   debug.record(now, busy, frames, warped, drawn, covered, behind, byTimer, raced);
+  // The second of play the report's history and the live line are read from:
+  // how many samples the machine has made so far, and how far ahead of the card
+  // its queue is at this turn.
+  const queueMs = audio.ctx ? audio.buffered() * 1000 / audio.sampleRate : 0;
+  debug.second(now, made.count, queueMs, audio.running);
   updateSpeed(busy, frames, now + raced);
+}
+
+// The machine is not running — it is paused, or it has not booted yet — so the
+// frames the clock still owed it are never run: they are the samples the card
+// is not given, and they are counted with the rest, since a machine that runs
+// short of its own fifty a second is read from the frames it did run. The wait
+// itself is left out of the report's play time, since a paused machine is not
+// a phone that is too slow.
+function loseHere(now) {
+  if (now > lastFrame) lastFrame = now;
+  dropOwed();
+  debug.idle();
+}
+
+// The frames still owed when the machine stops: they go with the pause or the
+// boot, and the report counts them so a run that lost frames says where.
+function dropOwed() {
+  if (frameAcc > 0) debug.drop(frameAcc / FRAME_MS, 'stop');
+  frameAcc = 0;
 }
 
 function updateSpeed(busy, frames, now) {
@@ -468,6 +516,13 @@ function hex4(v) {
 // Stopping and starting the machine from one place: a machine started again has
 // its clock, its sound and the wake lock put back in order whichever did it.
 function setPaused(flag) {
+  // The time the machine is stopped in is no second of play: the report counts
+  // its rates over the time the machine ran, so the pause is counted apart.
+  if (flag && !paused) pausedAt = performance.now();
+  else if (!flag && paused && pausedAt) {
+    debug.stopped(performance.now() - pausedAt);
+    pausedAt = 0;
+  }
   paused = flag;
   $('btn-pause').textContent = flag ? 'RESUME' : 'PAUSE';
   // A finger on the stick when the machine stops is not still there when it
@@ -476,7 +531,7 @@ function setPaused(flag) {
   releaseControls();
   if (flag) return;
   lastFrame = performance.now();
-  frameAcc = 0;
+  dropOwed();
   // The pause is no second of play, and neither is the time the page was away:
   // the report counts its rates over the time the machine ran, so the wait that
   // has just ended is left out of it rather than read as a phone too slow.
@@ -488,6 +543,7 @@ function setPaused(flag) {
   audio.flush();
   requestWakeLock();
   present();
+  updateHud();
 }
 
 // ------------------------------------------------------------- boot and roms
@@ -512,7 +568,7 @@ function bootMachine() {
   running = true;
   paused = false;
   lastFrame = performance.now();
-  frameAcc = 0;
+  dropOwed();
   // The wait before a boot — a ROM read, the library written to the store, a
   // moment in the menu — is no second the machine ran in: left in the report's
   // play time, the rates it counts are that much short of the machine's own
@@ -2051,6 +2107,22 @@ function toast(message) {
 }
 
 // ------------------------------------------------------------ debug report
+// The live line over the picture: the same numbers the report prints, read
+// while a game stutters or a tune stops rather than copied out after it. It is
+// off until the menu's switch is on, since its corner is over the picture the
+// game is drawn in.
+function updateHud() {
+  const el = $('hud');
+  if (!el) return;
+  if (!settings.hud) {
+    if (!el.classList.contains('hidden')) el.classList.add('hidden');
+    return;
+  }
+  const text = buildHud({ debug, audio, paused });
+  if (el.textContent !== text) el.textContent = text;
+  if (el.classList.contains('hidden')) el.classList.remove('hidden');
+}
+
 function makeReport() {
   return buildReport({
     debug,
@@ -2362,6 +2434,13 @@ function bindUI() {
     if (settings.wake) requestWakeLock();
   });
 
+  $('hud-toggle').addEventListener('change', () => {
+    settings.hud = $('hud-toggle').checked;
+    store.kvSet('settings', settings).catch(() => {});
+    lastHudAt = 0;
+    updateHud();
+  });
+
   const padSeg = document.querySelectorAll('[data-pad]');
   for (const btn of padSeg) {
     btn.addEventListener('click', () => {
@@ -2500,7 +2579,9 @@ async function init() {
   $('scanlines-toggle').checked = !!settings.scanlines;
   $('crop-toggle').checked = !!settings.crop;
   $('wake-toggle').checked = !!settings.wake;
+  $('hud-toggle').checked = !!settings.hud;
   audio.setVolume(settings.volume);
+  updateHud();
   setupCanvas();
   fitScreen();
   for (const btn of document.querySelectorAll('[data-joystick]')) {

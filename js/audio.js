@@ -130,6 +130,9 @@ export class AudioOutput {
     // it had to leave empty, how many were dropped to catch up, whether the
     // queue ran out, and the longest gap between two pulls — which is how long
     // the page was held up, and a gap longer than the queue is heard as one.
+    // The counts beside them say where a crack in the sound came from: a pull
+    // that ran the queue out, the cushion put back, the trim that dropped what
+    // the queue was too full to hold, and the spells the card spent away.
     this.stats = {
       pumps: 0,
       missing: 0,
@@ -137,8 +140,16 @@ export class AudioOutput {
       gapMax: 0,
       lastPump: 0,
       low: Infinity,
-      high: 0
+      high: 0,
+      shorts: 0,
+      primes: 0,
+      trims: 0,
+      awaySpells: 0,
+      awayMs: 0
     };
+    // Whether the card was not running at the last turn of the machine, so a
+    // spell away is counted once rather than at every turn of it.
+    this.away = false;
   }
 
   get sampleRate() {
@@ -272,10 +283,28 @@ export class AudioOutput {
     if (!ring || !ring.length) return;
     const cushion = this.cushionSamples();
     const add = Math.min(cushion - this.buffered(), ring.length - 1);
+    if (add <= 0) return;
+    this.stats.primes++;
     for (let i = 0; i < add; i++) {
       ring[this.writePos] = 0;
       this.writePos = (this.writePos + 1) % ring.length;
     }
+  }
+
+  // A second of play the card was not running in: iOS takes the sound away for
+  // a call, another app's sound or the page put away, and the machine goes on
+  // making samples that nothing is heard through. The spell is counted once,
+  // and so is the time it lasts.
+  notePlay(running, ms) {
+    if (running) {
+      this.away = false;
+      return;
+    }
+    if (!this.away) {
+      this.away = true;
+      this.stats.awaySpells++;
+    }
+    if (ms > 0) this.stats.awayMs += ms;
   }
 
   // Drop the oldest samples while more than `max` are queued: sound that is
@@ -287,6 +316,7 @@ export class AudioOutput {
     const drop = Math.ceil(avail - max);
     this.readPos = (this.readPos + drop) % len;
     this.stats.dropped += drop;
+    this.stats.trims++;
   }
 
   // What was queued is dropped, and the cushion is put back: what the machine
@@ -330,6 +360,9 @@ export class AudioOutput {
     // the pull after this one finds every sample it asks for. Left empty, the
     // queue cracks again at every pull from here on, until the machine has
     // made a frame more than a pull takes.
-    if (short) this.prime();
+    if (short) {
+      stats.shorts++;
+      this.prime();
+    }
   }
 }

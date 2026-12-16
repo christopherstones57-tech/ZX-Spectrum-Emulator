@@ -38,6 +38,10 @@
       <button id="btn-zoom-in" class="zoom-btn" aria-label="Zoom in">+</button>
       <button id="btn-zoom-out" class="zoom-btn" aria-label="Zoom out">−</button>
     </div>
+    <!-- The numbers the report prints, read over the picture while a game
+         stutters or a tune stops: the menu's switch puts it there, and it takes
+         no tap, so the picture and the stick go on under it. -->
+    <pre id="hud" class="hud hidden" aria-hidden="true"></pre>
   </main>
 
   <!-- On-screen Spectrum keyboard: part of the column, under the picture and
@@ -199,6 +203,10 @@
 
   <section class="panel">
     <h2>Debug</h2>
+    <label class="switch-row">
+      <span>Live stats over the picture</span>
+      <input id="hud-toggle" type="checkbox">
+    </label>
     <div class="row-btns">
       <button class="chip" id="btn-debug">DEBUG REPORT</button>
       <button class="chip accent" id="btn-copy-report">COPY REPORT</button>
@@ -209,9 +217,11 @@
     <pre id="debug-report" class="report hidden"></pre>
     <p class="hint">A game that stutters or a tune that stops says nothing in the
       picture: the report says how many animation frames arrive, what each one
-      costs and what the sound card is given. <b>COPY REPORT</b> puts it on the
-      clipboard, ready to paste where it can be read, and the box itself can be
-      selected and copied by hand.</p>
+      costs and what the sound card is given, and works out which part is behind
+      it. <b>COPY REPORT</b> puts it on the clipboard, ready to paste where it
+      can be read, and the box itself can be selected and copied by hand. The
+      switch puts the last second's numbers over the picture while the game
+      runs.</p>
   </section>
 
   <p class="footnote">Z80 core, ULA, AY-3-8912 and tape loading emulated. No boot ROM is included: import a 48K or 128K ROM in MENU → Boot ROMs.</p>

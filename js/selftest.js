@@ -8,6 +8,7 @@ import { Machine, romKind } from './machine.js';
 import { AudioOutput } from './audio.js';
 import { loadSequence } from './keys.js';
 import { loadSNA, loadZ80 } from './snapshot.js';
+import { DebugLog, buildReport, buildHud } from './debug.js';
 
 const results = [];
 
@@ -833,6 +834,84 @@ check('The machine notes the ports a program reads', () => {
   eq(m.inPorts.has(0x00fe), true, 'the keyboard, on its own line');
   m.reset();
   eq(m.inPorts.size, 0, 'a machine just reset has read nothing');
+});
+
+// --- debug report ----------------------------------------------------------
+// The report and the live line over the picture are what the emulator says of a
+// stutter or a tune that stops: a few seconds of the machine's own clock are
+// made up here, with the frames its clock lost and the crack in the card, and
+// the two texts are read back for the part each names.
+function fakeDebugRun() {
+  const debug = new DebugLog();
+  const audio = new AudioOutput();
+  audio.ctx = { sampleRate: 48000, state: 'running' };
+  // A turn of the clock every 20 ms: most of them run a frame of the machine,
+  // and every forty-second one runs none, which is a machine short of its own
+  // fifty a second, as one throwing frames away is.
+  let made = 0;
+  let frames = 0;
+  for (let i = 0; i < 300; i++) {
+    const now = 1000 + i * 20;
+    const ran = i % 42 === 0 ? 0 : 1;
+    frames += ran;
+    debug.record(now, 1, ran, 0, true, false, false, false, 0);
+    made += ran * 958;
+    debug.second(now, made, 0, true);
+  }
+  // A gap the clock did not keep, and a pull that found the queue short.
+  debug.drop(2, 'gap');
+  audio.stats.shorts = 1;
+  audio.stats.missing = 46;
+  audio.stats.primes = 1;
+  const machine = {
+    is128: false,
+    z80: { pc: 0x5ccb },
+    frameCount: frames,
+    sampleRate: 48000,
+    tsPerSample: 3500000 / 48000,
+    loopAt: -1,
+    loading: false,
+    tapeWanted: false,
+    ay: { regs: new Uint8Array(16), writes: 0, selected: 0 },
+    beeper: 0,
+    beeperFlips: 1000,
+    border: 0,
+    tape: null,
+    read: () => 0
+  };
+  const state = {
+    debug,
+    machine,
+    audio,
+    settings: { volume: 0.8, scanlines: false, crop: false },
+    roms: { rom48: true, rom128: false },
+    samples: { count: made },
+    paused: false,
+    hidden: false
+  };
+  return { debug, audio, machine, state };
+}
+
+check('The debug report names the part behind a stutter', () => {
+  const { state } = fakeDebugRun();
+  const text = buildReport(state);
+  eq(text.includes('DIAGNOSIS'), true, 'a verdict worked out from the numbers');
+  eq(text.includes('LAST SECONDS'), true, 'the last seconds of play');
+  eq(text.includes('at a gap over 12 frames'), true, 'the frames the clock lost');
+  eq(text.includes('the sound cracked'), true, 'the crack in the card');
+  eq(text.includes('the tune is the beeper'), true, 'the tune the beeper plays');
+  eq(text.includes('the phone is not the limit'), true, 'a phone that keeps up');
+});
+
+check('The live line over the picture reads the last second', () => {
+  const { state } = fakeDebugRun();
+  const text = buildHud(state);
+  eq(text.includes('ticks/s'), true, 'the ticks of the last second');
+  eq(text.includes('frames/s'), true, 'the frames the machine ran');
+  eq(text.includes('samples/s'), true, 'the samples the machine made');
+  eq(text.includes('queue 0 ms'), true, 'the queue at this moment');
+  eq(text.includes('card up'), true, 'the card running');
+  eq(buildHud({ ...state, paused: true }), 'paused', 'a paused machine says so');
 });
 
 // --- report ---------------------------------------------------------------
