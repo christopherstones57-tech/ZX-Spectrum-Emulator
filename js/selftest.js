@@ -409,6 +409,37 @@ check('Machine boots, runs a frame and renders', () => {
   if (pixels[0] === undefined) throw new Error('no pixels rendered');
 });
 
+// The machine is clocked at 3.5 MHz and the card asks for 48,000 samples a
+// second: a frame is 69,888 T-states, which is 958.464 samples. The
+// instruction that crosses a frame's end runs a few T-states past it, and the
+// next frame starts where the last one's 69,888 ended rather than where the
+// CPU stood: started from the CPU's own place, those past were counted every
+// frame, and the machine made 48,014 samples a second where the card asks for
+// 48,000 — the queue filled past the trim and 2,451 samples were dropped. A
+// ten T-state instruction is run here because it does not divide a frame, so
+// every frame ends inside one.
+check('A frame is 69,888 T-states long, not an instruction past its end', () => {
+  const m = new Machine();
+  m.is128 = false;
+  m.updatePages();
+  // LD HL,nn, ten T-states each, through the RAM a 48K maps from 0x4000 up:
+  // 69,888 is not a multiple of ten, so a frame ends in the middle of one.
+  for (let i = 0; i < 49152; i += 3) m.ram[i] = 0x21;
+  m.z80.pc = 0x4000;
+  m.sampleRate = 48000;
+  m.tsPerSample = 3500000 / 48000;
+  let samples = 0;
+  m.onSample = () => samples++;
+  const frames = 500;
+  for (let i = 0; i < frames; i++) m.runFrame();
+  eq(m.frameStartTs, frames * 69888, 'the frame boundaries');
+  const over = m.z80.ts - m.frameStartTs;
+  eq(over >= 0 && over < 30, true, 'the last instruction past the frame: ' + over);
+  const seconds = frames * 69888 / 3500000;
+  const rate = samples / seconds;
+  eq(Math.abs(rate - 48000) < 1, true, 'samples a second: ' + rate.toFixed(2));
+});
+
 check('ULA border writes are remembered for the frame', () => {
   const m = new Machine();
   m.updatePages();

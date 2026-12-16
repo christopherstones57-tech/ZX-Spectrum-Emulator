@@ -304,16 +304,26 @@ export class Machine {
 
   // --- running ---------------------------------------------------------
   runFrame() {
-    this.frameStartTs = this.z80.ts;
+    // A frame is 69,888 T-states long, and it starts where the last one's
+    // 69,888 ended, not where the CPU happened to stand: the instruction that
+    // crosses a frame's end runs a few T-states past it, and a frame started
+    // from the CPU's own place counted those past every frame — 21 T-states a
+    // frame at the fifty a second is 1,000 more T-states a second than the
+    // 3.5 MHz the machine is clocked at, which made 48,014 samples a second
+    // where the card asks for 48,000, and the queue filled past the trim and
+    // dropped 2,451 samples. The leftover of the last frame is carried into
+    // the next rather than added to it.
+    const start = this.frameStartTs;
+    const end = start + FRAME_TSTATES;
     this.bCount = 0;
     this.borderMark = 0;
-    const end = this.z80.ts + FRAME_TSTATES;
     this.z80.intRequested = true;
     while (this.z80.ts < end) {
       this.z80.step();
-      if (this.z80.ts - this.frameStartTs > 40) this.z80.intRequested = false;
+      if (this.z80.ts - start > 40) this.z80.intRequested = false;
       this.produceSamples();
     }
+    this.frameStartTs = end;
     this.frameCount++;
     this.startTapeIfWanted();
     this.watchLoop();
@@ -608,6 +618,10 @@ export class Machine {
     this.sampleAccum = 0;
     this.accumTime = 0;
     this.lastSampleTs = this.z80.ts;
+    // A state does not hold where a frame began: the next frame starts from
+    // the CPU's own place here, so a boundary left at another run's frame is
+    // never counted past it.
+    this.frameStartTs = this.z80.ts;
     this.updatePages();
   }
 }
