@@ -513,6 +513,14 @@ function bootMachine() {
   paused = false;
   lastFrame = performance.now();
   frameAcc = 0;
+  // The wait before a boot — a ROM read, the library written to the store, a
+  // moment in the menu — is no second the machine ran in: left in the report's
+  // play time, the rates it counts are that much short of the machine's own
+  // fifty, and a phone that is keeping up is read as the limit. The gap between
+  // animation frames is measured from the last one before the boot as well, which
+  // reads as one frame that came a moment too late.
+  debug.idle();
+  resetSpeed();
   updateModelUI();
   updateBanner();
   present();
