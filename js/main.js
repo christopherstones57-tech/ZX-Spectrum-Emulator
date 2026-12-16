@@ -1077,7 +1077,7 @@ async function importGames(files) {
 // of it is marked in its own store, so a game built by this code is not built
 // again on every start. It is raised whenever the engine or the game's project
 // with it changes the files that are built.
-const SHIPPED_BUILD = 2;
+const SHIPPED_BUILD = 3;
 
 /** True when two files hold the same bytes. */
 function sameBytes(a, b) {

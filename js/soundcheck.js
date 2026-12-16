@@ -243,7 +243,13 @@ function readBeeper(machine, labels, framesWanted) {
     visibleWrites.topBytes += frameTop;
   };
 
-  for (let i = 0; i < framesWanted; i++) machine.runFrame();
+  // The game opens on its title and waits there for the action button: the
+  // button is held for the first frame or two, as a player's press starts the
+  // game, and its tune is played from there.
+  for (let i = 0; i < framesWanted; i++) {
+    machine.keys[7] = i < 2 ? 0x01 : 0;   // SPACE, the game's own action key
+    machine.runFrame();
+  }
   machine.write = origWrite;
   machine.writePort = origPort;
   machine.runFrame = originalFrame;

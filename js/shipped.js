@@ -26,7 +26,7 @@ const GAME = 'chick-in-heaven';
 // built again when this changes, since the engine or the project with it did.
 // It is kept in the library's own store, so a copy built by the code that is
 // running is not built again on every start.
-export const SHIPPED_BUILD = 2;
+export const SHIPPED_BUILD = 3;
 
 // The three files the game is kept as in the library: its tape, which a 48K
 // loads, and its two snapshots, for a 48K and a 128K, which start at once.

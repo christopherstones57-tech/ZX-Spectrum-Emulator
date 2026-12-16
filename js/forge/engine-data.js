@@ -18,6 +18,27 @@ export const TUNE_SLICE = 128;
 // The engine asks for effects in this order, matching BEHAVIOURS' SFX_EVENTS in model.js.
 const SND_EVENTS = ['collect', 'hit', 'goal', 'step'];
 
+// The letters the engine's own font has, in the order its FONT table keeps
+// them (js/engine.js): a nought to a nine, the letters A to Z, then a space
+// and a dash. The title the game opens on is written in them, as the panel is.
+const FONT_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ -';
+const FONT_SPACE = FONT_CHARS.length - 2;
+
+/**
+ * A line of text as the letters of the engine's font, and no more than the
+ * limit: a letter the font has none of is a space, so the line is never a
+ * wrong one on the picture.
+ */
+function fontLine(text, limit) {
+  const codes = [];
+  for (const ch of String(text == null ? '' : text).toUpperCase()) {
+    if (codes.length >= limit) break;
+    const at = FONT_CHARS.indexOf(ch);
+    codes.push(at >= 0 ? at : FONT_SPACE);
+  }
+  return codes;
+}
+
 /** Beeper half-period in loop steps: a step is twenty-six T-states of SNDCORE. */
 function beeperDelay(midi) {
   const hz = 440 * Math.pow(2, ((midi == null ? 72 : midi) - 69) / 12);
@@ -279,6 +300,16 @@ export function buildGameData(project, report, keyToSpectrum, options = {}) {
   lines.push('');
   lines.push('STARTROOM: db ' + clampInt(project.settings.startRoom, 0, Math.max(0, rooms.length - 1)));
   lines.push('LIVESSTART: db ' + clampInt(project.settings.lives, 1, 9));
+  // The title the game opens on, as the playtest draws it over the room: the
+  // game's own name, and the press that starts it, a line each of the engine's
+  // own font (see TITLE in js/engine.js). A name too long for a line of the
+  // picture is cut short, since a letter is five pixels and the picture is 256.
+  const titleLine = fontLine(project.name || 'Untitled Game', 32);
+  const pressLine = fontLine('PRESS FIRE TO START', 32);
+  lines.push('TITLETEXT:');
+  lines.push('  db ' + titleLine.length + (titleLine.length ? ',' + titleLine.join(',') : ''));
+  lines.push('PRESSTEXT:');
+  lines.push('  db ' + pressLine.length + ',' + pressLine.join(','));
   // The jump's height setting, whose pixels the engine rises; 0 leaves the game
   // without a jump.
   lines.push('JUMPSTR: db ' + (jumpOn(project) ? jumpStrength(project) : 0));
@@ -297,6 +328,10 @@ export function buildGameData(project, report, keyToSpectrum, options = {}) {
   lines.push('');
   lines.push('KEYDEFS:');
   keys.forEach((k) => lines.push('  db ' + k.row + ',' + k.mask));
+  // Whether the game has an action key at all: the title waits for it, and a
+  // game with none waits for any of its keys instead, so a game is never left
+  // on its title with nothing to press (see TITLE in js/engine.js).
+  lines.push('HASFIRE: db ' + (controls.fire ? 1 : 0));
   lines.push('USEKEMP: db ' + (project.settings.kempston ? 1 : 0));
   // Kempston bits: right 2, left 1, down 8, up 4, fire 16.
   lines.push('KEMPMASK: db ' + (verticalMovement(project) ? 31 : 19));

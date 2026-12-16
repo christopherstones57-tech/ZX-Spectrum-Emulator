@@ -116,6 +116,14 @@ start:
   ld a,(STARTROOM)
   call LOADROOM
   call DRAWROOM
+  ; The game opens on its title, over the room it starts in, and waits there
+  ; for the action button: the tune is played from that press, as the playtest
+  ; plays it, and the game begins then rather than under the title. The band
+  ; the title is written on is cleared to the room again as it ends, so the
+  ; sprites are drawn over the room and never over the band. The interrupt is
+  ; let in before the title, since the frame it waits on is the ROM's own.
+  ei
+  call TITLE
   ld a,(LIVESSTART)
   ld (LIVES),a
   ld ix,SLOTS
@@ -147,7 +155,6 @@ INIT1:
   ld a,1
   ld (NORE),a
   call TUNESTART
-  ei
 MAIN:
   ; The frame this step belongs to is the one the counter reads now: the step
   ; does its own work inside it, and waits for the next one at its end. Waiting
@@ -1170,7 +1177,7 @@ HB_ATTR:
   ; S and the score
   ld c,0
   ld b,0
-  ld a,11
+  ld a,28          ; S, in the panel's own font
   call HUDCH
   ld a,(SCORE)
   ld c,8
@@ -1179,7 +1186,7 @@ HB_ATTR:
   ; L and the lives
   ld c,80
   ld b,0
-  ld a,16
+  ld a,21          ; L
   call HUDCH
   ld a,(LIVES)
   ld c,88
@@ -1188,7 +1195,7 @@ HB_ATTR:
   ; K and the colour of the key in hand
   ld c,160
   ld b,0
-  ld a,19
+  ld a,20          ; K
   call HUDCH
   ld a,(CARRY)
   ld l,a
@@ -1265,7 +1272,8 @@ HN_NEXT:
 ; pixels; a byte a line is four pixels for the room of one, and the letters
 ; are what the panel costs the frame — a twentieth of it, rather than the half
 ; it took when the game ran a step every second frame. C is left where it
-; started.
+; started. B is the row the letter is drawn in, and is the panel's own top row
+; for everything the panel writes; the title writes on its own rows instead.
 HUDCH:
   push bc
   ld l,a
@@ -1282,8 +1290,7 @@ HUDCH:
   rrca
   and 31
   ld e,a
-  ld b,0
-  call GETADDR        ; hl = the byte of that cell's first line
+  call GETADDR        ; hl = the byte of that cell's first line, on the row in B
   pop de              ; de = the letter's own lines
   ld a,c
   and 4
@@ -1315,6 +1322,138 @@ HC_LOWROW:
   djnz HC_LOWROW
   pop bc
   ret
+
+; ---------------------------------------------------------------- the title
+
+; The title the game opens on, as the playtest draws it over the room: the
+; game's own name, and the press that starts it, on a black band across the
+; middle of the picture. The band is the cell rows ten to twelve, and the room
+; is drawn under it: the title ends with the room drawn again, so nothing of
+; the band is left on the picture.
+TITLE:
+  ld b,10
+  call CLEARROW
+  ld b,11
+  call CLEARROW
+  ld b,12
+  call CLEARROW
+  ld hl,TITLETEXT
+  ld b,80
+  call TEXTROW        ; the game's own name, at the top of the band
+  ld hl,PRESSTEXT
+  ld b,96
+  call TEXTROW        ; and the press that starts the game, under it
+TI_WAIT:
+  call READKEYS
+  ld a,(HASFIRE)
+  or a
+  jr z,TI_ANY         ; this game has no action key: any of its keys starts it
+  ld a,(KEYBITS)
+  and 16              ; the action key, which starts the game
+  jr nz,TI_GO
+  jr TI_NEXT
+TI_ANY:
+  ld a,(KEYBITS)
+  or a
+  jr nz,TI_GO
+TI_NEXT:
+  call WAITFRAME      ; a frame of the machine, with the keys read again each
+  jr TI_WAIT
+TI_GO:
+  ; The press that starts the game is no jump of its own: the key is still
+  ; down as the game begins, and KEYH says it was read down (see GRAVITY).
+  ld a,1
+  ld (KEYH),a
+  jp DRAWROOM         ; the band cleared to the room the title was over
+
+; One cell row of the picture cleared to paper, its colours bright white on
+; black: B is the row, and the letters of the title are drawn on it. The row
+; is eight scanlines of thirty-two cells, and its own thirty-two colours are
+; set with them, as the panel does with the top row of the picture.
+CLEARROW:
+  push bc
+  ld a,b
+  add a,a
+  add a,a
+  add a,a
+  ld b,a              ; the pixel row the cell row starts at
+  xor a
+  ld e,a              ; and its first cell
+  call GETADDR        ; hl = the cell row's first scanline
+  ld b,8
+CR_LINE:
+  push hl
+  ld c,32             ; the thirty-two cells of a scanline
+CR_BYTE:
+  ld (hl),0
+  inc hl
+  dec c
+  jr nz,CR_BYTE
+  pop hl
+  call NEXTROW        ; the scanline below it
+  djnz CR_LINE
+  pop bc
+  ld l,b
+  ld h,0
+  add hl,hl
+  add hl,hl
+  add hl,hl
+  add hl,hl
+  add hl,hl           ; the row's own thirty-two colours
+  ld de,ATTRS
+  add hl,de
+  ld b,32
+  ld a,0x47           ; bright white ink on black paper
+CR_ATTR:
+  ld (hl),a
+  inc hl
+  djnz CR_ATTR
+  ret
+
+; A line of the title, centred across the picture: HL points at the count of
+; its letters and the letters themselves, in the panel's own font, and B is the
+; cell row it is drawn in. A letter is four pixels and one between, so the
+; line takes five pixels for each of its letters and starts in the middle of
+; what the picture leaves over.
+TEXTROW:
+  ld a,(hl)           ; the letters in the line
+  inc hl
+  ld (TITLEN),a
+  push hl             ; where they start
+  ld l,a
+  ld h,0
+  add hl,hl
+  add hl,hl           ; four pixels a letter
+  ld d,h
+  ld e,l
+  ld a,(TITLEN)
+  ld l,a
+  ld h,0
+  add hl,de           ; five pixels a letter, the one between them as well
+  ex de,hl
+  ld hl,256
+  or a
+  sbc hl,de           ; the room the line sits in
+  srl h
+  rr l                ; and half of the room, where the line starts
+  ld a,l
+  ld c,a
+  pop hl              ; the letters
+TR_NEXT:
+  ld a,(TITLEN)
+  or a
+  ret z
+  dec a
+  ld (TITLEN),a
+  ld a,(hl)           ; the letter
+  inc hl
+  push hl             ; the letter after it
+  call HUDCH          ; the letter in A at C across, on the row in B
+  pop hl
+  ld a,c
+  add a,5             ; the next letter, five pixels on
+  ld c,a
+  jr TR_NEXT
 
 ; ---------------------------------------------------------------- sprites
 
@@ -2245,14 +2384,26 @@ MV_DIRED:
 ; set by every step it takes in the air and cleared when it is stopped by
 ; something, so the arc below and the jump here both know it, and a jump is
 ; only ever taken with its feet on a block. JUMPUP is the pixels of the rise
-; still to go.
+; still to go. The action key jumps on a press of its own: KEYH says the key
+; was down on the step before, so a key held down is one press and does not
+; jump the hero again the moment it lands, a key let go clears it so the next
+; press jumps, and the press that starts the game off its title is no jump.
 GRAVITY:
   ld a,(JUMPSTR)
   or a
   ret z              ; this game has no jump
   ld a,(KEYBITS)
   and 16             ; the action key
-  jr z,GV_AIR
+  jr nz,GV_KEYDOWN
+  xor a
+  ld (KEYH),a
+  jr GV_AIR
+GV_KEYDOWN:
+  ld a,(KEYH)
+  or a
+  jr nz,GV_AIR       ; the key is held from the press that came before
+  ld a,1
+  ld (KEYH),a
   ld a,(AIRB)
   or a
   jr nz,GV_AIR       ; already in the air
@@ -3254,36 +3405,54 @@ HT_RESPAWN:
 
 ; ---------------------------------------------------------------- data
 
-; The panel's font: a nought to a nine, a dash and the letters of the panel, each
-; eight lines of four pixels, the pixels in the four top bits of the byte.
+; The font of the panel and of the title: a nought to a nine, then the letters
+; A to Z, then a space and a dash, each eight lines of four pixels, the pixels
+; in the four top bits of the byte. The letters are in the order of the
+; alphabet, so the game's own name — whatever it was given — is a letter of the
+; title (js/engine-data.js writes it out in this order).
 FONT:
-  db 6,9,9,9,9,9,6,0
-  db 2,6,2,2,2,2,7,0
-  db 6,9,1,2,4,8,15,0
-  db 14,1,1,6,1,1,14,0
-  db 9,9,9,15,1,1,1,0
-  db 15,8,14,1,1,9,6,0
-  db 6,8,8,14,9,9,6,0
-  db 15,1,2,2,4,4,4,0
-  db 6,9,9,6,9,9,6,0
-  db 6,9,9,7,1,1,6,0
-  db 0,0,0,15,0,0,0,0
-  db 7,8,8,6,1,1,14,0
-  db 6,9,8,8,8,9,6,0
-  db 6,9,9,9,9,9,6,0
-  db 14,9,9,14,10,9,9,0
-  db 15,8,8,14,8,8,15,0
-  db 8,8,8,8,8,8,15,0
-  db 7,2,2,2,2,2,7,0
-  db 9,9,9,9,9,9,6,0
-  db 9,10,12,8,12,10,9,0
-  db 9,9,6,2,2,2,2,0
-  db 6,9,8,11,9,9,7,0
-  db 14,9,9,14,9,9,14,0
+  db 6,9,9,9,9,9,6,0     ; 0
+  db 2,6,2,2,2,2,7,0     ; 1
+  db 6,9,1,2,4,8,15,0    ; 2
+  db 14,1,1,6,1,1,14,0   ; 3
+  db 9,9,9,15,1,1,1,0    ; 4
+  db 15,8,14,1,1,9,6,0   ; 5
+  db 6,8,8,14,9,9,6,0    ; 6
+  db 15,1,2,2,4,4,4,0    ; 7
+  db 6,9,9,6,9,9,6,0     ; 8
+  db 6,9,9,7,1,1,6,0     ; 9
+  db 6,9,9,15,9,9,9,0    ; A
+  db 14,9,9,14,9,9,14,0  ; B
+  db 6,9,8,8,8,9,6,0     ; C
+  db 14,9,9,9,9,9,14,0   ; D
+  db 15,8,8,14,8,8,15,0  ; E
+  db 15,8,8,14,8,8,8,0   ; F
+  db 6,9,8,11,9,9,7,0    ; G
+  db 9,9,9,15,9,9,9,0    ; H
+  db 14,4,4,4,4,4,14,0   ; I
+  db 7,2,2,2,2,10,4,0    ; J
+  db 9,10,12,8,12,10,9,0 ; K
+  db 8,8,8,8,8,8,15,0    ; L
+  db 9,15,15,9,9,9,9,0   ; M
+  db 9,13,15,11,9,9,9,0  ; N
+  db 6,9,9,9,9,9,6,0     ; O
+  db 14,9,9,14,8,8,8,0   ; P
+  db 6,9,9,9,9,15,1,0    ; Q
+  db 14,9,9,14,10,9,9,0  ; R
+  db 7,8,8,6,1,1,14,0    ; S
+  db 7,2,2,2,2,2,7,0     ; T
+  db 9,9,9,9,9,9,6,0     ; U
+  db 9,9,9,9,9,6,6,0     ; V
+  db 9,9,9,9,9,15,6,0    ; W
+  db 9,9,6,6,6,9,9,0     ; X
+  db 9,9,6,2,2,2,2,0     ; Y
+  db 15,1,2,4,8,8,15,0   ; Z
+  db 0,0,0,0,0,0,0,0     ; a space
+  db 0,0,0,15,0,0,0,0    ; a dash
 ; A number's places, from the hundreds down.
 DIVS: db 100,10,1
 ; The colour of the key in hand: none, red, yellow, green, blue.
-KEYLETTER: db 10,14,20,21,22
+KEYLETTER: db 37,27,34,16,11
 
   ds 4
 @@DATA@@
@@ -3364,6 +3533,13 @@ HUDZ: db 0
 PANELS: db 0,0,0
 PANELC: db 1
 KEYBITS: db 0
+; The action key was down on the step before: the jump is a press of the key's
+; own, so a key held down does not jump the hero again the moment it lands,
+; and the press that starts the game off its title is no jump either (see
+; GRAVITY and TITLE).
+KEYH: db 0
+; The letters of a line of the title still to draw.
+TITLEN: db 0
 JUMPV: db 0
 ; The pixels of a jump's rise still to go, and the height the jump height
 ; setting is in pixels: v(v+1)/2 for the setting v, which is the height a jump
