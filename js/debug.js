@@ -337,9 +337,13 @@ export function buildReport(state) {
     + card.trims + ' times');
   const rate = samples && playSec > 0.5 ? samples.count / playSec : 0;
   const asked = audio.ctx ? audio.ctx.sampleRate : 48000;
+  // The difference is rounded as the two rates beside it are: a machine making
+  // 47,999.6 samples/s where the card asks 48,000 reads as short by nothing
+  // at all, and the verdict below is worked out from the same rounding.
+  const off = rate ? Math.round(rate - asked) : 0;
   line('  the machine makes ' + (rate ? Math.round(rate) : '-') + ' samples/s · the card asks for '
-    + asked + '/s · ' + (rate ? (rate < asked ? 'short ' : 'over ')
-      + Math.abs(Math.round(rate - asked)) + '/s' : 'no rate yet'));
+    + asked + '/s · ' + (rate ? (off < 0 ? 'short ' + (-off) + '/s'
+      : off > 0 ? 'over ' + off + '/s' : 'the same rate') : 'no rate yet'));
   line('  ' + ayLine(machine.ay, playSec));
   line('  beeper ' + machine.beeper + ' · ' + Math.round((machine.beeperFlips || 0) / playSec)
     + ' flips/s, which is a 48K game\'s tune · border ' + machine.border);
@@ -445,9 +449,17 @@ function diagnose(state, playSec, raf, loop, rate) {
     say('the machine runs its own ' + f1(frameRate) + ' frames/s');
   }
 
-  // The samples the machine makes against the ones the card pulls.
+  // The samples the machine makes against the ones the card pulls. The line
+  // above rounds both rates to a sample a second, so the verdict is worked out
+  // from the same rounding: the report read the machine making 47,992
+  // samples/s, 8 short a second, and a verdict that called that the 48,000 the
+  // card asks for contradicted the line over it. The shortfall there was the
+  // 0.6 frames the clock dropped at a stop — 438 samples over 54.8 s of play,
+  // 9 ms of sound, which the cushion of 280 ms covered and no pull found
+  // short.
   if (rate > 0) {
     const diff = asked - rate;
+    const off = Math.round(rate - asked);
     if (diff > 10) {
       say('the machine makes ' + Math.round(rate) + ' samples/s where the card asks '
         + asked + ': ' + Math.round(diff) + ' short a second, so a second of sound '
@@ -457,6 +469,15 @@ function diagnose(state, playSec, raf, loop, rate) {
       say('the machine makes ' + Math.round(rate) + ' samples/s where the card asks '
         + asked + ': ' + Math.round(-diff) + ' over a second, so the queue fills '
         + 'past the trim and ' + card.dropped + ' samples were dropped');
+    } else if (off < 0) {
+      say('the machine makes ' + Math.round(rate) + ' samples/s where the card asks '
+        + asked + ': ' + (-off) + ' short a second, ' + Math.round(diff * playSec)
+        + ' samples the card is not given in ' + playSec.toFixed(1) + ' s of play, '
+        + 'which the cushion of ' + Math.round(audio.cushionMs || 0) + ' ms covers');
+    } else if (off > 0) {
+      say('the machine makes ' + Math.round(rate) + ' samples/s where the card asks '
+        + asked + ': ' + off + ' over a second, which the queue holds only until '
+        + 'it passes the cushion of ' + Math.round(audio.cushionMs || 0) + ' ms');
     } else {
       say('the machine makes the ' + asked + ' samples/s the card asks for');
     }

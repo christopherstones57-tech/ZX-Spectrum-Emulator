@@ -975,6 +975,35 @@ check('A late frame that was paid back is not the phone being the limit', () => 
   eq(text.includes('the longest wait between two animation frames was 70.0 ms'), true, 'the wait that drained it');
 });
 
+// The verdict on the samples is worked out from the same rounding as the line
+// over it: the report read the machine making 47,992 samples/s where the card
+// asks 48,000, 8 short a second, and a verdict that called that the 48,000 the
+// card asks for contradicted it. The shortfall was the 0.6 frames the clock
+// dropped when the page was held up for 0.9 s — 438 samples the card was not
+// given in 54.8 s of play, which the cushion of 280 ms covered.
+check('The verdict on the samples never contradicts the line over it', () => {
+  const { state } = fakeDebugRun();
+  const debug = new DebugLog();
+  const audio = new AudioOutput();
+  audio.ctx = { sampleRate: 48000, state: 'running' };
+  debug.ticks = 3251;
+  debug.frames = 2744;
+  debug.playMs = 54797;
+  debug.lostStop = 0.6;
+  debug.held(900);
+  for (let i = 0; i < 300; i++) debug.rafMs.push(17);
+  audio.stats.pumps = 2525;
+  audio.stats.primes = 75;
+  const samples = { count: Math.round(48000 * 54.797) - 438 };
+  const text = buildReport({ ...state, debug, audio, samples });
+  eq(text.includes('the card asks for 48000/s · short 8/s'), true, 'the line reads the shortfall');
+  eq(text.includes('the machine makes 47992 samples/s where the card asks 48000: 8 short a second'),
+    true, 'the verdict names it');
+  eq(text.includes('which the cushion of 280 ms covers'), true, 'and the cushion that covers it');
+  eq(text.includes('the machine makes the 48000 samples/s the card asks for'), false,
+    'and never says the card is given all it asks for');
+});
+
 check('The live line over the picture reads the last second', () => {
   const { state } = fakeDebugRun();
   const text = buildHud(state);

@@ -153,7 +153,7 @@ against what the machine makes — and shows them in the menu. **COPY REPORT** p
 the same text on the clipboard, ready to paste where it can be read; where the
 clipboard is refused, the text is left selected in the box for a long press. The
 report is taken while the game runs, so it is taken at the moment the game
-stutters or goes quiet. **SELF TEST** beside it runs the same 64 checks over the
+stutters or goes quiet. **SELF TEST** beside it runs the same 65 checks over the
 CPU, the ULA, the tape, the AY, the snapshots, the ROMs, the sound and the
 machine that `selftest.html` runs, and lists them in the same box — a machine
 that is stopped or wrong says so there.
@@ -188,7 +188,12 @@ until that drains it. That cushion is 280 ms: the twelve frames a late
 animation frame may be owed, 240 ms, and a pull of 1,024 samples, 21 ms, more —
 a pull that comes inside a late frame finds the cushion, where 80 ms was drained
 by a frame 82 ms late and the queue fell to 9 ms with two pulls 714 samples
-short — and the queue is trimmed over 350 ms.
+short — and the queue is trimmed over 350 ms. The line and the verdict on the
+samples are worked out from the same rounding of the two rates, so a machine
+making 47,992 samples/s where the card asks 48,000 reads as 8 short a second in
+both, the frames the clock dropped at a stop being the samples the card is not
+given and the cushion that covers them named beside them, rather than a verdict
+that calls that the 48,000 the card asks for.
 Samples missing with the queue short is the crack the ear hears, and the lines
 beside it say what was put back or dropped around it, the queue's low against
 its cushion, and the longest wait between two animation frames. A card the
@@ -222,5 +227,5 @@ as the second it happened in.
   border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 64 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
+`selftest.html` runs 65 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
 sound and machine code, and reports pass or fail in the page.
