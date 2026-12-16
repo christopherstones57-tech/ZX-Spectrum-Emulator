@@ -914,6 +914,27 @@ check('The live line over the picture reads the last second', () => {
   eq(buildHud({ ...state, paused: true }), 'paused', 'a paused machine says so');
 });
 
+// A second of the history holds what was done in it: the turn that opens one is
+// counted in its frames and in its samples alike, and a timer's turn runs frames
+// of the machine but is no animation frame, so it is counted in the frames of
+// the second and not in the ticks beside them.
+check('A second of the history counts its own frames and ticks', () => {
+  const debug = new DebugLog();
+  // A frame a turn, and 958 samples made with it: one frame of a 48K at 48 kHz.
+  debug.record(1000, 1, 1, 0, true, false, false, false, 0);
+  debug.second(1020, 958, 0, true);
+  debug.record(1020, 1, 1, 0, true, false, false, false, 0);
+  debug.second(1040, 1916, 0, true);
+  // The timer standing in for a late animation frame: it runs a frame of the
+  // machine, which is counted with the frames and not with the ticks.
+  debug.record(1040, 1, 1, 0, true, false, false, true, 0);
+  debug.second(1060, 2874, 0, true);
+  const b = debug.sec;
+  eq(b.ticks, 2, 'the animation frames of the second');
+  eq(b.frames, 3, 'the frames the machine ran');
+  eq(b.samples, 2874, 'the samples the frames made');
+});
+
 // --- report ---------------------------------------------------------------
 // The same checks are taken by the page and by the emulator's own menu: what is
 // reported is one text, and the page also paints it when it is there.

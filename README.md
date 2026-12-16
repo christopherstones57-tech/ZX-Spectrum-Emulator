@@ -153,7 +153,7 @@ against what the machine makes — and shows them in the menu. **COPY REPORT** p
 the same text on the clipboard, ready to paste where it can be read; where the
 clipboard is refused, the text is left selected in the box for a long press. The
 report is taken while the game runs, so it is taken at the moment the game
-stutters or goes quiet. **SELF TEST** beside it runs the same 58 checks over the
+stutters or goes quiet. **SELF TEST** beside it runs the same 59 checks over the
 CPU, the ULA, the tape, the AY, the snapshots, the ROMs, the sound and the
 machine that `selftest.html` runs, and lists them in the same box — a machine
 that is stopped or wrong says so there.
@@ -205,5 +205,5 @@ as the second it happened in.
   border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 58 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
+`selftest.html` runs 59 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
 sound and machine code, and reports pass or fail in the page.

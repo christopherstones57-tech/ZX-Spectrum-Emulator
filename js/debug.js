@@ -88,9 +88,14 @@ export class DebugLog {
     this.secs = [];
     this.sec = null;
     // The ticks and frames since the last second was read, which are put into
-    // the second still filling when the sound's own numbers arrive.
+    // the second still filling when the sound's own numbers arrive, and the
+    // samples the machine had made then, which is where that second starts
+    // them from: a second starts counting its samples at the last turn rather
+    // than at the one that opens it, since that turn's samples are already
+    // made by the time the second is opened.
     this.newTicks = 0;
     this.newFrames = 0;
+    this.lastMade = 0;
   }
 
   // Frames the clock owed and threw away, by why: 'gap' is a wait longer than
@@ -119,8 +124,15 @@ export class DebugLog {
   second(now, made, queueMs, running) {
     let b = this.sec;
     if (!b) {
+      // The samples made since the last turn belong to this second as its ticks
+      // and frames do, so they are counted from the count the last turn left
+      // rather than from the one this turn has made already: opened on this
+      // turn's own count, the turn that opens a second is counted in its
+      // frames and not in its samples, and the line reads a frame a second
+      // more than the samples beside it — 51.0 frames/s where 47924 samples/s
+      // is the fifty it ran.
       b = this.sec = {
-        t: now, span: 0, ticks: 0, frames: 0, made: made, samples: 0,
+        t: now, span: 0, ticks: 0, frames: 0, made: this.lastMade, samples: 0,
         low: queueMs, high: queueMs, away: 0
       };
     }
@@ -130,6 +142,7 @@ export class DebugLog {
     this.newTicks = 0;
     this.newFrames = 0;
     b.samples = made - b.made;
+    this.lastMade = made;
     if (queueMs < b.low) b.low = queueMs;
     if (queueMs > b.high) b.high = queueMs;
     if (!running) b.away++;
@@ -176,8 +189,13 @@ export class DebugLog {
     if (rafGap > 0) push(this.rafMs, rafGap);
     push(this.loopMs, busy);
     // What this turn ran is put into the second the history is counting, which
-    // the sound's own numbers complete (see second).
-    this.newTicks++;
+    // the sound's own numbers complete (see second). A timer's turn is counted
+    // with the frames the machine ran and not with the ticks: the history's
+    // ticks are the animation frames that arrived, as the count above the
+    // history is, so a second that stood on the timer alone read 65 ticks where
+    // 56.3 animation frames arrived in it and 475 timer turns ran in the whole
+    // run beside them.
+    if (!byTimer) this.newTicks++;
     this.newFrames += frames;
   }
 
@@ -341,7 +359,8 @@ function diagnose(state, playSec, raf, loop, rate) {
     say('the machine runs ' + f1(frameRate) + ' frames/s where its clock owes '
       + f1(owedRate) + ': ' + total
       + (why.length ? ' — ' + why.join(', ') : '')
-      + ', and each frame is ' + Math.round(asked / 50) + ' samples the card is not given');
+      + ', and each frame is ' + Math.round(asked * FRAME_MS / 1000)
+      + ' samples the card is not given');
   } else if (shortFrames < -0.05) {
     say('the machine runs ' + f1(frameRate) + ' frames/s where its clock owes '
       + f1(owedRate) + ': ' + f1(-shortFrames * playSec) + ' frames more than owed, '
