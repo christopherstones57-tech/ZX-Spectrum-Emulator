@@ -21,6 +21,7 @@ export function buildEngine(project, options = {}) {
   const paging = options.banked
     ? '  ld a,b\n  or 0x10\n  ld bc,0x7ffd\n  out (c),a'
     : '  nop';
+  let workCount = 0;
   const source = ENGINE.replace('@@DATA@@', data.asm)
     .replace('@@PICTURES@@', data.pictures ? '\n' + data.pictures : '')
     .replace('@@STACK@@', String(options.banked ? 48896 : 65280))
@@ -29,8 +30,44 @@ export function buildEngine(project, options = {}) {
     // spent back to back: the wait plays it until the frame's own interrupt comes,
     // so the tune fills the time the game's own work leaves and a note's half
     // period is the steps it was written with (js/engine-data.js).
-    .replace('@@SLICE@@', String(TUNE_SLICE));
+    .replace('@@SLICE@@', String(TUNE_SLICE))
+    // The work's own steps are taken off the note's half period where they are
+    // spent, counted in place: a call to a routine to count them was the call
+    // and its return of every note's time as well — two steps a call, and a
+    // hundred and ninety of them in a frame, which was a sixth of a frame
+    // spent on the counting rather than the game. The steps of the check are
+    // taken off the claim it is given, so the claim is the work between two
+    // checks and no more.
+    .replace(/  ld a,(\d+)\n  call SNDWORK/g, (m, n) => work(Number(n)));
   return { source, report, data };
+
+  /** The work's steps counted off the note's half period, in place. */
+  function work(steps) {
+    const id = ++workCount;
+    // The check's own steps are taken off the claim: the work the claim is for
+    // is the game's own between two checks, and a row of a sprite's pixels is
+    // a step over the claim it was written with, since the inline check costs
+    // less than the call it stands in for.
+    const claim = Math.max(1, steps - (steps === 17 ? 2 : 1));
+    return [
+      '  exx',
+      '  ld de,' + claim,
+      '  or a',
+      '  sbc hl,de',
+      '  jr c,SWK' + id + 'O',
+      '  jr z,SWK' + id + 'Z',
+      '  exx',
+      '  jr SWK' + id + 'D',
+      'SWK' + id + 'O:',
+      '  call SND_OVER',
+      '  jr SWK' + id + 'B',
+      'SWK' + id + 'Z:',
+      '  call SND_ZERO',
+      'SWK' + id + 'B:',
+      '  exx',
+      'SWK' + id + 'D:',
+    ].join('\n');
+  }
 }
 
 
@@ -167,15 +204,15 @@ MAIN:
   ; two frames, which is a game played at half the speed it is written for.
   ld hl,(FRAMES)
   ld (LASTF),hl
-  ; The picture is settled before the frame's own raster reaches it, and settled
-  ; up in the top border: every sprite is rubbed out where the last step drew it,
-  ; and put back at once, at that same place, in the few thousand T-states the
-  ; ULA spends above the picture. Rubbed out at the top of the frame and drawn
-  ; again after the level's own work, the sprites were drawn around the middle
-  ; of the picture: a sprite above the line the drawing had reached was rubbed
-  ; out and never put back before the raster had passed it, so it was on the
-  ; picture for one frame and off the next, and the line it was cut along
-  ; moved with the work of every step.
+  ; The picture is settled at the top of the frame, before the level's own work:
+  ; every sprite is rubbed out where the last step drew it, and put back at once
+  ; at the place this step gives it, in the first T-states of the frame. Rubbed
+  ; out at the top of the frame and drawn again after the level's own work, the
+  ; sprites were drawn around the middle of the picture, and the line the drawing
+  ; had reached moved with the work of every step. The work is counted in place
+  ; and the rows of a sprite are stepped where they are drawn, so the drawing
+  ; and the level's own work leave the wait the rest of the frame, and the frame
+  ; is never run past its own T-states.
   call RESTORE
   call ANIMALL       ; the pictures this step draws, and the walk along them
   ld b,4
@@ -297,7 +334,7 @@ SNC_SLICE_OVHD equ 18           ; a slice of the wait's own time, in steps
 ; next half period loaded — are the next half period's time, and the overshoot
 ; a half period that ran out inside the work costs is carried into it too. A
 ; step is the twenty-six T-states of SNC_SPEND.
-SW_TOGGLE_OVHD equ 5
+SW_TOGGLE_OVHD equ 6
 SNDCORE:
   ld (SND_SL),a          ; the steps this slice may spend
 SNC_LOOP:
@@ -418,53 +455,28 @@ SNP_PLAY:
 ; ---------------------------------------------------- the speaker while the game works
 
 ; The game's own work is the note's own time too: every step of the speaker
-; spent in the work is taken off the half period here, so a note stays at its
-; pitch while the speaker is driven through the work as well as while the next
-; frame is waited for. A is the steps of the frame the work has just spent,
-; counted with the call to this routine and its own instructions. HL' is the
-; half period still to play and C' says whether the speaker is owned at all.
-; When the speaker is not owned, HL' is 0xFFFF: the steps run it down and SW_OFF
-; puts it back, so a call while the speaker is quiet pays nothing for the
-; check. Clobbers af, bc, de and hl; the alternate set is put back as it was,
-; except the clock's own HL' and C'.
-SNDWORK:
-  exx
-  ld e,a
-  ld d,0
-  ; The carry is clear from OR A: the half period is counted down, and when
-  ; it has run out the speaker is toggled and the next note loaded. A half
-  ; period spent inside the work toggles there and then, with the overshoot
-  ; still to wait of the next one, so no part of a note is left out.
-  or a
-  sbc hl,de
-  jr c,SW_OVER
-  jr z,SW_ZERO
-  exx
-  ret
-SW_ZERO:
-  ; The half period has run out exactly here.
+; spent in the work is taken off the half period where it is spent, so a note
+; stays at its pitch while the speaker is driven through the work as well as
+; while the next frame is waited for. HL' is the half period still to play and
+; C' says whether the speaker is owned at all. When the speaker is not owned,
+; HL' is 0xFFFF: the steps run it down and SO_OFF puts it back, so a step
+; while the speaker is quiet pays nothing for the check.
+;
+; The work is counted in place, not by a call: the call and its return were
+; two steps of every note's time, and the work is now counted with the steps
+; of its own check (js/buildEngine writes the check out at each place it is
+; counted from). Two routines are called where a half period runs out: one for
+; a half period that ran out exactly at the check, and one for one that ran
+; out inside the work before it. Both run in the alternate set, with HL' the
+; half period grown short, and both put the next half period in HL' and C' as
+; it was: they clobber af, de and hl.
+;
+; The half period has run out inside the work: HL' is the overshoot past it,
+; negative, which the next half period inherits.
+SND_OVER:
   ld a,c
   or a
-  jr z,SW_OFF
-  ld a,(SPKV)
-  xor 16
-  ld (SPKV),a
-  out (254),a
-  ld de,(SND_DELAY)
-  ex de,hl
-  ld de,SW_TOGGLE_OVHD
-  or a
-  sbc hl,de
-  jr nc,SW_ZERO_OK
-  ld hl,1
-SW_ZERO_OK:
-  exx
-  ret
-SW_OVER:
-  ; The half period ran out inside the work: HL is the overshoot, negative.
-  ld a,c
-  or a
-  jr z,SW_OFF
+  jr z,SO_OFF
   ld a,(SPKV)
   xor 16
   ld (SPKV),a
@@ -474,15 +486,29 @@ SW_OVER:
   ld de,SW_TOGGLE_OVHD
   or a
   sbc hl,de
-  jr nc,SW_OVER_OK
+  ret nc
+SO_ONE:
   ld hl,1
-SW_OVER_OK:
-  exx
   ret
-SW_OFF:
+SO_OFF:
   ld hl,0xffff
-  exx
   ret
+
+; The half period has run out exactly at the check.
+SND_ZERO:
+  ld a,c
+  or a
+  jr z,SO_OFF
+  ld a,(SPKV)
+  xor 16
+  ld (SPKV),a
+  out (254),a
+  ld hl,(SND_DELAY)
+  ld de,SW_TOGGLE_OVHD
+  or a
+  sbc hl,de
+  ret nc
+  jr SO_ONE
 
 ; A is a border colour 0-7; the speaker bit of SPKV is kept intact.
 SETBORD:
@@ -1668,7 +1694,24 @@ RS_ROW:
   inc de
   dec hl
   dec hl
-  call NEXTROW
+  ; The next pixel row of the picture, in HL, as DRAWSLOT steps it (see
+  ; NEXTROW): written out here rather than called, so a row is two steps of
+  ; the note's time itself and not its own call and return.
+  inc h
+  ld a,h
+  and 7
+  jr nz,RS_NROW
+  ld a,h
+  sub 8
+  ld h,a
+  ld a,l
+  add a,32
+  ld l,a
+  jr nc,RS_NROW
+  ld a,h
+  add a,8
+  ld h,a
+RS_NROW:
   ; The sprite's own block is rubbed out a row at a time, and every row of
   ; it is taken off the note's half period, so the speaker keeps playing.
   ld a,9
@@ -1684,7 +1727,7 @@ RS_NEXT:
   call SNDWORK
   ld a,(SLOTCNT)
   or a
-  jr nz,RS_LOOP
+  jp nz,RS_LOOP
   ret
 
 ANIMALL:
@@ -1927,7 +1970,26 @@ DS_ROW:
   inc ix
   inc ix
   inc ix
-  call NEXTROW
+  ; The next pixel row of the picture, in HL: the pixel row within a cell row
+  ; is H's low bits and a cell row is 32 bytes of L, so the row within the
+  ; cell row is the next one up, and a row past the eighth cell row of a third
+  ; is the next third's first. NEXTROW is written out here rather than called:
+  ; a call and its return were two steps of every row of every sprite.
+  inc h
+  ld a,h
+  and 7
+  jr nz,DS_NROW
+  ld a,h
+  sub 8
+  ld h,a
+  ld a,l
+  add a,32
+  ld l,a
+  jr nc,DS_NROW
+  ld a,h
+  add a,8
+  ld h,a
+DS_NROW:
   ; The sprite is drawn a row at a time, and every row of it is taken off
   ; the note's half period, so the speaker keeps playing.
   ld a,17
@@ -2890,13 +2952,13 @@ SOLIDAT:
 SD_ROW:
   ld a,(TMPR)
   cp 24
-  jr nc,SD_NONE       ; a row past the room is not part of it
+  jp nc,SD_NONE       ; a row past the room is not part of it
   ld a,(TMPC0)
   ld (TMPC),a
 SD_COL:
   ld a,(TMPC)
   cp 32
-  jr nc,SD_NEXTROW    ; nor is a column past the room, whose cells are the
+  jp nc,SD_NEXTROW    ; nor is a column past the room, whose cells are the
                       ; next room's: a hero on the bottom row or at the right
                       ; edge would read those as solid and never move again
   call CELLADDR
@@ -2949,7 +3011,7 @@ SD_NEXT:
   ld b,a
   ld a,(TMPC1)
   cp b
-  jr nc,SD_COL
+  jp nc,SD_COL
 SD_NEXTROW:
   ld a,(TMPR)
   inc a
@@ -2957,7 +3019,7 @@ SD_NEXTROW:
   ld b,a
   ld a,(TMPR1)
   cp b
-  jr nc,SD_ROW
+  jp nc,SD_ROW
 SD_NONE:
   ld a,5
   call SNDWORK
@@ -3122,7 +3184,7 @@ CO_NEXT:
   ld b,a
   ld a,(TMPR1)
   cp b
-  jr nc,CO_ROW
+  jp nc,CO_ROW
   call ENEMYHIT
   ret
 
