@@ -121,7 +121,7 @@ function readBeeper(machine, labels, framesWanted) {
         ts: machine.z80.ts,
         frame: machine.frameCount,
         t: machine.z80.ts - machine.frameStartTs,
-        phase: trace.inWait ? 'wait' : 'work',
+        phase: trace.phase,
         sndOn: labels.SND_ON != null ? machine.read(labels.SND_ON) : -1,
         sndSfx: labels.SND_SFX != null ? machine.read(labels.SND_SFX) : -1,
         delay: labels.SND_DELAY != null
@@ -136,9 +136,12 @@ function readBeeper(machine, labels, framesWanted) {
   // WAITFRAME, what its SNDWORK calls claim for it, and where a toggle falls.
   const trace = {
     inWait: false, mainTs: 0, mainRead: false, calls: 0, claimed: 0,
+    phase: 'work',
     frames: [], toggleWork: [], toggleWait: [],
     labelTimes: new Map(), labelWrites: new Map(), top: null,
     callers: new Map(),
+    errors: new Map(),
+    lastCallTs: 0,
     labelList: Object.keys(labels)
       .map((name) => ({ name, addr: labels[name] }))
       .filter((l) => typeof l.addr === 'number')
@@ -162,6 +165,9 @@ function readBeeper(machine, labels, framesWanted) {
   const origStep = z80.step.bind(z80);
   z80.step = () => {
     const pc = z80.pc;
+    if (labels.SNDWORK != null && pc === labels.SNDWORK) trace.phase = 'work';
+    else if ((labels.SNDPLAY != null && pc === labels.SNDPLAY)
+      || (labels.WAITFRAME != null && pc === labels.WAITFRAME)) trace.phase = 'wait';
     if ((labels.MAIN != null && pc === labels.MAIN) || (labels.WAITFRAME != null && pc === labels.WAITFRAME)) {
       if (trace.inWait && labels.MAIN != null && pc === labels.MAIN) {
         // Nothing here: the frame's own work is measured from MAIN to WAITFRAME.
@@ -182,6 +188,7 @@ function readBeeper(machine, labels, framesWanted) {
         trace.mainTs = z80.ts;
         trace.calls = 0;
         trace.claimed = 0;
+        trace.lastCallTs = 0;
         trace.labelTimes = new Map();
         trace.labelWrites = new Map();
       } else if (labels.WAITFRAME != null && pc === labels.WAITFRAME && !trace.inWait) {
@@ -205,6 +212,25 @@ function readBeeper(machine, labels, framesWanted) {
       row.n++;
       row.a += z80.a;
       trace.callers.set(caller, row);
+      // The actual time since the last SNDWORK entry, against the steps the
+      // caller claimed for it: the error is what a note's half period picks up
+      // at every call.
+      if (trace.lastCallTs) {
+        const actual = z80.ts - trace.lastCallTs;
+        const claim = z80.a * 26;
+        const err = actual - claim;
+        const e = trace.errors.get(caller) || { n: 0, sum: 0, sum2: 0, min: 0, max: 0 };
+        if (e.n === 0) { e.min = err; e.max = err; }
+        else {
+          if (err < e.min) e.min = err;
+          if (err > e.max) e.max = err;
+        }
+        e.n++;
+        e.sum += err;
+        e.sum2 += err * err;
+        trace.errors.set(caller, e);
+      }
+      trace.lastCallTs = z80.ts;
     }
     const before = z80.ts;
     const label = trace.labelNow = labelAt(pc);
@@ -247,7 +273,10 @@ function readBeeper(machine, labels, framesWanted) {
   // button is held for the first frame or two, as a player's press starts the
   // game, and its tune is played from there.
   for (let i = 0; i < framesWanted; i++) {
-    machine.keys[7] = i < 2 ? 0x01 : 0;   // SPACE, the game's own action key
+    // SPACE, held until the title has been left and the room drawn: the first
+    // frames are spent drawing the room, so a press of two frames never
+    // reaches the title's own scan and the game stays on its title.
+    machine.keys[7] = i < 80 ? 0x01 : 0;
     machine.runFrame();
   }
   machine.write = origWrite;
@@ -440,6 +469,19 @@ async function run() {
       for (const h of list) sum += h.gap;
       const meanGap = sum / list.length;
       const hz = TSTATES / (2 * meanGap);
+      let lo = Infinity, hi = 0, varSum = 0;
+      const gaps = list.map((h) => h.gap).sort((a, b) => a - b);
+      for (const h of list) {
+        if (h.gap < lo) lo = h.gap;
+        if (h.gap > hi) hi = h.gap;
+        varSum += (h.gap - meanGap) * (h.gap - meanGap);
+      }
+      const sd = Math.sqrt(varSum / list.length);
+      const p10 = gaps[Math.floor(gaps.length * 0.1)];
+      const p50 = gaps[Math.floor(gaps.length * 0.5)];
+      const p90 = gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * 0.9))];
+      let inside = 0;
+      for (const h of list) if (Math.abs(h.gap - delay * 26) <= delay * 26 * 0.05) inside++;
       // Which pitch this delay was written for: the note whose beeperDelay is
       // the nearest to it, and the note the delay itself stands for.
       const wanted = TSTATES / (2 * delay * 26);
@@ -449,7 +491,8 @@ async function run() {
         if (!best || d < best.d) best = { note: n, d };
       }
       rows.push({
-        delay, n: list.length, meanGap,
+        delay, n: list.length, meanGap, lo, hi, sd, p10, p50, p90,
+        inside: inside / list.length,
         hz, wanted,
         note: best ? best.note : null,
         off: best ? cents(hz, best.note.hz) : NaN
@@ -458,7 +501,9 @@ async function run() {
     rows.sort((a, b) => a.delay - b.delay);
     for (const r of rows) {
       say('    delay ' + r.delay + ' ×' + r.n + ' · ' + r.meanGap.toFixed(0)
-        + ' T a half period (' + r.hz.toFixed(1) + ' Hz) · written '
+        + ' T a half period (' + r.hz.toFixed(1) + ' Hz) · p10/50/90 '
+        + r.p10.toFixed(0) + '/' + r.p50.toFixed(0) + '/' + r.p90.toFixed(0)
+        + ', sd ' + r.sd.toFixed(0) + ' T, within 5% ' + Math.round(r.inside * 100) + '% · written '
         + (r.note ? r.note.pitch + ' ' + describeNote(r.note.hz) + ' ' + r.note.hz.toFixed(1) + ' Hz'
           + ', ' + (r.off >= 0 ? '+' : '') + r.off.toFixed(0) + ' cents' : '-')
         + ' · ' + cents(r.hz, r.wanted).toFixed(0) + ' cents from its own delay');
@@ -580,6 +625,22 @@ async function run() {
       for (const row of callers.slice(0, 18)) {
         say('    ' + row.name.padEnd(12) + ' ' + String(row.n).padStart(6) + '  '
           + String(row.a).padStart(6));
+      }
+      const errs = Array.from(read.trace.errors)
+        .map(([name, e]) => ({
+          name, n: e.n, sum: e.sum, mean: e.sum / e.n,
+          sd: Math.sqrt(Math.max(0, e.sum2 / e.n - (e.sum / e.n) * (e.sum / e.n))),
+          min: e.min, max: e.max
+        }))
+        .sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+      say('  SNDWORK timing error by caller (T actual minus claimed*26, per call, by total):');
+      for (const r of errs) {
+        say('    ' + r.name.padEnd(12) + ' ' + String(r.n).padStart(6)
+          + ' · total ' + (r.sum >= 0 ? '+' : '') + r.sum.toFixed(0)
+          + ' T (' + (r.sum / tf.length).toFixed(0) + '/frame) · mean '
+          + (r.mean >= 0 ? '+' : '') + r.mean.toFixed(0)
+          + ' T, sd ' + r.sd.toFixed(0) + ' T, range '
+          + r.min.toFixed(0) + '..' + r.max.toFixed(0));
       }
     }
   }

@@ -188,7 +188,7 @@ MAIN:
   call SFXTICK
   call FLASH
   ; The panel and the tune's own ticks are the speaker's own time too.
-  ld a,18
+  ld a,23
   call SNDWORK
   call READKEYS
   ld a,(WON)
@@ -291,13 +291,13 @@ WF_DONE:
 ; loop's own time is taken off the half period as it is spent, so a note is
 ; heard at its pitch wherever it sits in the range.
 SNC_TOGGLE_OVHD equ 17          ; the loop between two toggles, in steps
-SNC_SLICE_OVHD equ 10           ; a slice of the wait's own time, in steps
+SNC_SLICE_OVHD equ 18           ; a slice of the wait's own time, in steps
 ; The speaker toggled inside the game's work is accounted for here by the
 ; work's own steps: the toggle's own instructions — the speaker driven and the
 ; next half period loaded — are the next half period's time, and the overshoot
 ; a half period that ran out inside the work costs is carried into it too. A
 ; step is the twenty-six T-states of SNC_SPEND.
-SW_TOGGLE_OVHD equ 8
+SW_TOGGLE_OVHD equ 5
 SNDCORE:
   ld (SND_SL),a          ; the steps this slice may spend
 SNC_LOOP:
@@ -1676,7 +1676,7 @@ ANIMALL:
   ld ix,SLOTS
   ld a,NSLOTS
   ld (SLOTCNT),a
-  ld a,5
+  ld a,7
   call SNDWORK
 AN_LOOP:
   ld a,(ix+6)
@@ -1813,7 +1813,7 @@ DA_NEXT:
   ld a,(SLOTCNT)
   dec a
   ld (SLOTCNT),a
-  ld a,10
+  ld a,11
   call SNDWORK
   ld a,(SLOTCNT)
   or a
@@ -1974,7 +1974,7 @@ ATTRSPRITE:
   ld (TMPC0),a
   ld b,16               ; the sprite's own sixteen lines
   ; The setup of the colours is the speaker's own time too.
-  ld a,25
+  ld a,23
   call SNDWORK
 AS_LINE:
   ld a,(hl)
@@ -2143,7 +2143,7 @@ AS_CELL_INK:
   ; The marked cell's own colours are the speaker's own time too: every cell
   ; the sprite has a pixel in is taken off the note's half period by the work
   ; of its own colour, so a tune is not heard sharp over a busy picture.
-  ld a,10
+  ld a,14
   call SNDWORK
   ret
 AS_CELL_NONE:
@@ -2205,7 +2205,7 @@ AB_SETCOLS:
   ld (TMPC1),a
   ; The block's colours are put back a row at a time: the setup of them is
   ; the speaker's own time too.
-  ld a,18
+  ld a,20
   call SNDWORK
 AB_ROW:
   ld a,h
@@ -2233,7 +2233,7 @@ AB_COL:
   ld a,(TMPC1)
   dec a
   ld (TMPC1),a
-  ld a,15
+  ld a,14
   call SNDWORK
   ld a,(TMPC1)
   or a
@@ -2678,7 +2678,7 @@ ENEMIES:
   ld ix,SLOTS+SLOTLEN
   ld a,NSLOTS-1
   ld (SLOTCNT),a
-  ld a,5
+  ld a,13
   call SNDWORK
 EN_LOOP:
   ld a,(ix+6)
@@ -2715,7 +2715,7 @@ EN_NEXT:
   ld a,(SLOTCNT)
   dec a
   ld (SLOTCNT),a
-  ld a,8
+  ld a,10
   call SNDWORK
   ld a,(SLOTCNT)
   or a
@@ -2870,7 +2870,7 @@ SOLIDAT:
   and 31
   ld (TMPR1),a
   ; The block looked at for something solid is the speaker's own time too.
-  ld a,19
+  ld a,37
   call SNDWORK
 SD_ROW:
   ld a,(TMPR)
@@ -2894,7 +2894,7 @@ SD_COL:
   jr z,SD_CELL_NOT_SOLID
   ; A solid block stops whatever walks into it, and the cell that stopped
   ; it is taken off the note's half period before the walk returns.
-  ld a,22
+  ld a,25
   call SNDWORK
   ld a,1
   ret
@@ -2921,7 +2921,7 @@ SD_CELL_NOT_SOLID:
 SD_CELL_EMPTY:
   ; An empty cell is taken off the note's half period as well, so the speaker
   ; keeps playing while the block is looked at.
-  ld a,15
+  ld a,16
   call SNDWORK
   jr SD_NEXT
 SD_CELL_OPEN:
@@ -3045,7 +3045,7 @@ CO_UNMARK:
   ld (SWAPR),a
 CO_START:
   ; The block the hero stands in is the speaker's own time too.
-  ld a,15
+  ld a,17
   call SNDWORK
 CO_ROW:
   ld a,(TMPC0)
@@ -3077,7 +3077,7 @@ CO_COL:
   call SNDWORK
   jr CO_NEXT
 CO_EMPTY:
-  ld a,14
+  ld a,15
   call SNDWORK
   jr CO_NEXT
 CO_GOAL:

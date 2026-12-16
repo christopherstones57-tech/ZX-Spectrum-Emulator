@@ -328,11 +328,18 @@ export class Z80 {
     let guard = 0;
     while (op === 0xdd || op === 0xfd) {
       which = op === 0xdd ? 1 : 2;
+      this.ts += 4;            // each prefix is an M1 fetch of its own
       op = this.fetchOpcode();
       if (++guard > 4) { this.ts += 8; return; }
     }
     if (op === 0xcb) { this.execIndexCB(which); return; }
-    if (op === 0xed) { this.execED(); return; }
+    if (op === 0xed) { this.ts += 4; this.execED(); return; }
+    // The prefix is an M1 fetch of four T-states for every instruction that
+    // does not reach memory through (IX+d) / (IY+d): an indexed memory form
+    // counts the prefix in its own timing (19, 23, and 20 or 23 for the
+    // indexed CB forms), while every other prefixed instruction is four
+    // T-states longer than the unprefixed one it stands for.
+    if (!this.usesIndexedMem(op)) this.ts += 4;
     this.execMain(op, which);
   }
 
