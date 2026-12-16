@@ -41,11 +41,13 @@ export function makeBasicLoader(org) {
 
   const lineNumber = 10;
   const length = body.length + 1;  // + the 0x0d terminator
-  // A line is its number and its length, two bytes each — the number the high
-  // byte first — and then the tokens it holds, ending on the 0x0d. A byte too
-  // many in the number and the ROM reads the length out of the middle of it.
+  // A line is its number and its length, two bytes each, the low byte first,
+  // and then the tokens it holds, ending on the 0x0d. A number stored high byte
+  // first is read as 2560 where the ROM looks for line 10: the header's
+  // auto-start line is not in the program, so the game is not run by LOAD, and
+  // the report's bytes at PROG read as a line the game was never written as.
   const program = [
-    (lineNumber >> 8) & 0xff, lineNumber & 0xff,
+    lineNumber & 0xff, (lineNumber >> 8) & 0xff,
     length & 0xff, (length >> 8) & 0xff,
     ...body,
     0x0d,
