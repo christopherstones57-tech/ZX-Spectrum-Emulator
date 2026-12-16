@@ -479,6 +479,43 @@ check("The card's queue hands back what it was given", () => {
   eq(card.stats.missing, 0, 'samples missing: ' + card.stats.missing);
 });
 
+// A pull that falls inside a late animation frame finds every sample it asks
+// for: the cushion is the debt the loop in main.js keeps — twelve frames of
+// the machine's own fifty, 240 ms — and a pull of 1,024 samples more. A
+// cushion of 80 ms was drained by a frame that came 82 ms late, and the report
+// read the queue low at 9 ms with two pulls 714 samples short.
+check('The cushion covers a late frame the loop pays back', () => {
+  const card = new AudioOutput();
+  card.ctx = { sampleRate: 48000, state: 'running' };
+  card.ring = new Float32Array(card.sampleRate * 2);
+  card.writePos = 0;
+  card.readPos = 0;
+  card.prime();
+  const debt = 12 * (69888 / 3500);
+  const pulls = Math.ceil(debt * card.sampleRate / 1000 / 1024);
+  const out = new Float32Array(1024);
+  for (let i = 0; i < pulls; i++) card.pump(out);
+  eq(card.stats.missing, 0, 'samples missing: ' + card.stats.missing);
+  eq(card.buffered() > 0, true, 'the queue still holds: ' + card.buffered());
+});
+
+// The samples the machine writes while the card is away are dropped when it is
+// given back: left in the queue, the sound comes back that much behind the
+// picture, and the trim drops a block of them anyway. The cushion is put back,
+// so what is made from the return on is what is heard.
+check('The samples made while the card was away are dropped on its return', () => {
+  const card = new AudioOutput();
+  card.ctx = { sampleRate: 48000, state: 'interrupted' };
+  card.prime();
+  card.notePlay(false, 400);             // 0.4 s of the card away
+  for (let i = 0; i < 19200; i++) card.write(i % 2 ? 0.5 : -0.5);
+  eq(card.buffered() > card.cushionSamples(), true, 'the queue grew while away');
+  card.notePlay(true, 20);                // given back
+  eq(card.buffered(), card.cushionSamples(), 'the cushion is put back');
+  eq(card.stats.dropped, 0, 'nothing left to the trim: ' + card.stats.dropped);
+  eq(card.stats.awaySpells, 1, 'one spell away: ' + card.stats.awaySpells);
+});
+
 check('CPU writes the border through port 0xFE', () => {
   const m = new Machine();
   m.updatePages();
@@ -905,6 +942,37 @@ check('The debug report names the part behind a stutter', () => {
   eq(text.includes('the sound cracked'), true, 'the crack in the card');
   eq(text.includes('the tune is the beeper'), true, 'the tune the beeper plays');
   eq(text.includes('the phone is not the limit'), true, 'a phone that keeps up');
+});
+
+// A late animation frame the machine paid back is not the phone being the
+// limit: the report read 2 of the last 300 ticks over 50 ms late where a tick
+// cost 0.3 ms and the machine ran its own 50.1 frames/s, and the queue fell
+// to 9 ms against a cushion of 80 ms. The late frames drained the queue, so
+// the diagnosis names the wait between them and the cushion it drained.
+check('A late frame that was paid back is not the phone being the limit', () => {
+  const { state } = fakeDebugRun();
+  const debug = new DebugLog();
+  const audio = new AudioOutput();
+  audio.ctx = { sampleRate: 48000, state: 'running' };
+  // Ten seconds of play with the machine's 501 frames run in it — the 50.08 a
+  // second it owes — and the last 300 animation frames: 2 of them 70 ms late
+  // and the rest at 18 ms. Two pulls found the queue at its 9 ms low, where
+  // the cushion it was primed with is 280 ms.
+  debug.ticks = 501;
+  debug.frames = 501;
+  debug.playMs = 10000;
+  for (let i = 0; i < 300; i++) debug.rafMs.push(i === 10 || i === 200 ? 70 : 18);
+  audio.stats.pumps = 400;
+  audio.stats.shorts = 2;
+  audio.stats.missing = 714;
+  audio.stats.primes = 69;
+  audio.stats.reprimes = 2;
+  audio.stats.low = Math.round(9 * audio.sampleRate / 1000);
+  const text = buildReport({ ...state, debug, audio });
+  eq(text.includes('the phone is not the limit: 2 of the last 300 ticks came over 50 ms late and were paid back'),
+    true, 'the phone that delayed the frames and not the machine');
+  eq(text.includes('the queue fell to 9 ms where its cushion is 280 ms'), true, 'the cushion and its low');
+  eq(text.includes('the longest wait between two animation frames was 70.0 ms'), true, 'the wait that drained it');
 });
 
 check('The live line over the picture reads the last second', () => {

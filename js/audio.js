@@ -6,7 +6,16 @@
 // cannot fill, which is heard as a crack in the sound. The queue is given this
 // cushion of silence when the graph starts, and again whenever it is emptied, so
 // a pull always finds every sample it asks for, however late the last frame was.
-const CUSHION_MS = 80;
+// A late animation frame is a debt the loop in main.js pays back over the turns
+// after it, up to twelve frames — 240 ms at the machine's own fifty — and the
+// machine writes nothing while it waits: twelve pulls of 1,024 samples fall
+// inside that debt, which is 256 ms of the card's own samples, so the cushion
+// is the debt and a pull more. A cushion of 80 ms was drained by a frame that
+// came 82 ms late, and the report read the queue low at 9 ms and two pulls 714
+// samples short; 280 ms leaves a pull of room beside the debt the loop keeps,
+// so the cushion is put back at a pull that found it empty only once the page
+// was held up or the card taken away, which is no crack at all.
+const CUSHION_MS = 280;
 
 // How long one resume is waited on before another is asked for: iOS keeps the
 // promise pending until the phone gives the page its sound back, so a wait that
@@ -298,9 +307,17 @@ export class AudioOutput {
   // A second of play the card was not running in: iOS takes the sound away for
   // a call, another app's sound or the page put away, and the machine goes on
   // making samples that nothing is heard through. The spell is counted once,
-  // and so is the time it lasts.
+  // and so is the time it lasts. What was written while it was away is dropped
+  // when it is given back: left in the queue, the sound comes back that much
+  // behind the picture — a spell of the card away for 0.4 s left the trim to
+  // drop a block of it and play the rest 350 ms late — and the cushion is put
+  // back, so what is made from the return on is what is heard.
   notePlay(running, ms) {
     if (running) {
+      // A card given back without the resume asked for in start() resolves
+      // here first: the queue is emptied and its cushion put back before the
+      // trim could drop what was made while nothing was heard.
+      if (this.away) this.flush();
       this.away = false;
       return;
     }

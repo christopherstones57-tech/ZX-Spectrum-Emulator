@@ -380,15 +380,34 @@ function diagnose(state, playSec, raf, loop, rate) {
   const say = (text) => out.push(text);
   const asked = audio.ctx ? audio.ctx.sampleRate : 48000;
 
+  // The machine against its own clock: frames owed over frames run, which is
+  // also what says whether the phone is the limit — a late frame the machine
+  // paid back leaves it running its own fifty, so the phone delayed the frames
+  // and never held the machine short.
+  const owedRate = 1000 / FRAME_MS;
+  const frameRate = debug.frames / playSec;
+  const lost = debug.lostBacklog + debug.lostStop;
+  const shortFrames = owedRate - frameRate;
+
   // The phone: animation frames that arrive late, or a turn of the loop that
-  // costs more than a frame of the machine's own.
+  // costs more than half a frame of the machine's own — and the machine short
+  // of its own fifty with them. The report read 2 of the last 300 ticks over
+  // 50 ms late where a tick cost 0.3 ms, and the machine ran its own 50.1
+  // frames/s: the late frames were paid back, so the phone was no limit on
+  // the machine, however late they came.
   const slow = raf.n ? over(debug.rafMs, BAD_MS) : 0;
   if (!raf.n) {
     say('no animation frame has been counted yet');
-  } else if (slow > 0 || loop.mean > FRAME_MS / 2) {
+  } else if ((slow > 0 || loop.mean > FRAME_MS / 2) && shortFrames > 0.05) {
     say('the phone is the limit: ' + slow + ' of the last ' + debug.rafMs.length
-      + ' ticks came over ' + BAD_MS + ' ms late, and a tick costs ' + f1(loop.mean)
-      + ' ms, longest ' + f1(loop.max) + ' ms');
+      + ' ticks came over ' + BAD_MS + ' ms late, a tick costs ' + f1(loop.mean)
+      + ' ms, longest ' + f1(loop.max) + ' ms, and the machine runs '
+      + f1(frameRate) + ' frames/s of the ' + f1(owedRate) + ' it owes');
+  } else if (slow > 0) {
+    say('the phone is not the limit: ' + slow + ' of the last ' + debug.rafMs.length
+      + ' ticks came over ' + BAD_MS + ' ms late and were paid back, and the machine '
+      + 'runs its own ' + f1(frameRate) + ' frames/s, a tick costing '
+      + f1(loop.mean) + ' ms, longest ' + f1(loop.max) + ' ms');
   } else {
     say('the phone is not the limit: ticks come every ' + f1(raf.mean)
       + ' ms and a tick costs ' + f1(loop.mean) + ' ms');
@@ -407,10 +426,6 @@ function diagnose(state, playSec, raf, loop, rate) {
   }
 
   // The machine against its own clock: frames owed over frames run.
-  const owedRate = 1000 / FRAME_MS;
-  const frameRate = debug.frames / playSec;
-  const lost = debug.lostBacklog + debug.lostStop;
-  const shortFrames = owedRate - frameRate;
   if (shortFrames > 0.05) {
     const why = [];
     if (debug.lostBacklog > 0.5) why.push(f1(debug.lostBacklog) + ' at a debt over 12 frames');
@@ -448,13 +463,22 @@ function diagnose(state, playSec, raf, loop, rate) {
   }
 
   // The crack in the sound: a pull that found the queue short is what it is
-  // heard as, and what was done to the queue around it says where it came from.
+  // heard as, and the queue's low against its cushion says where it came
+  // from — a frame that comes later than the cushion holds drains the queue
+  // below what a pull asks for, and the cushion put back at such a pull lifts
+  // it again. The report read the queue low at 9 ms against a cushion of
+  // 80 ms, with a frame 82 ms late: 2 pulls 714 samples short.
   if (card.missing > 0) {
+    const low = card.low === Infinity ? 0 : card.low * 1000 / asked;
     say('the sound cracked: ' + card.shorts + ' pulls found the queue short and '
-      + card.missing + ' samples were missing · the cushion of '
-      + Math.round(audio.cushionMs || 0) + ' ms was put back ' + card.primes
-      + ' times, ' + card.reprimes + ' of them at a pull that found it short · '
-      + 'the trim dropped ' + card.dropped + ' samples');
+      + card.missing + ' samples were missing · the queue fell to '
+      + Math.round(low) + ' ms where its cushion is '
+      + Math.round(audio.cushionMs || 0) + ' ms'
+      + (raf.n ? ', and the longest wait between two animation frames was '
+        + f1(raf.max) + ' ms' : '')
+      + ' · the cushion was put back ' + card.primes + ' times, ' + card.reprimes
+      + ' of them at a pull that found it short · the trim dropped '
+      + card.dropped + ' samples');
   } else if (card.dropped > 0) {
     say('no crack: the queue was never short, and the trim dropped ' + card.dropped
       + ' samples to keep the sound with the picture');

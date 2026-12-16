@@ -246,13 +246,20 @@ const FRAME_MS = 69888 / 3500;
 // longer than this is no late animation frame but the page itself held up, and
 // it is a stop of the machine rather than a debt it owes (see step).
 const MAX_DEBT = FRAME_MS * 12;
+// The most the card's queue may hold before the oldest of it is dropped: the
+// cushion of 280 ms it is primed with in audio.js, which is the debt above and
+// a pull of 1,024 samples (21 ms at 48 kHz) more, and a pull of the card that
+// is taken from it before another is filled. Sound a third of a second behind
+// the picture is not the seconds that are worse, and a sample dropped here and
+// there is heard as nothing.
+const MAX_QUEUE_MS = 350;
 // The machine's clock is the phone's own: a frame is run for every FRAME_MS it
 // has run in, and the sound is made for that clock alone. The card's queue is
 // the card's own to keep — a pull that runs it dry puts the cushion back in
-// audio.js, and a queue over a quarter of a second is trimmed there — so the
-// machine is never slowed to chase it: a clock nudged to hold a queue runs the
-// game slow and flattens its tune, and makes fewer samples a second than the
-// card asks for, which drains the queue it was meant to fill.
+// audio.js, and a queue over MAX_QUEUE_MS is trimmed there — so the machine is
+// never slowed to chase it: a clock nudged to hold a queue runs the game slow
+// and flattens its tune, and makes fewer samples a second than the card asks
+// for, which drains the queue it was meant to fill.
 // Frames run and time spent per second of play: the MENU shows both, so a game
 // that stutters says whether the phone is the limit or something else is.
 const speed = { frames: 0, busy: 0, start: 0, hz: 0, load: 0 };
@@ -273,7 +280,7 @@ function loop() {
 
 // iOS can stop calling animation frames while the page is still on screen, and
 // the picture then sits exactly as it was and the sound card is given nothing:
-// the queue runs dry in a cushion of 80 ms and the tune breaks up, which is a
+// the queue runs dry in its cushion of 280 ms and the tune breaks up, which is a
 // game that has stopped playing to the ear however it is running on the screen.
 // A timer stands in for the animation frames meanwhile: it turns the clock for
 // every frame the machine is owed and no animation frame has brought, at the
@@ -410,13 +417,13 @@ function step(now, byTimer) {
     resetSpeed();
   }
 
-  // The sound follows the machine; anything more than a quarter of a second
-  // queued is dropped, so what is heard stays with what is seen. Whether the
-  // card is running is counted with the time the machine played: iOS takes the
-  // sound away for a call or another app, and the machine goes on making
-  // samples that nothing is heard through until it is given back.
+  // The sound follows the machine; anything more than MAX_QUEUE_MS queued is
+  // dropped, so what is heard stays with what is seen. Whether the card is
+  // running is counted with the time the machine played: iOS takes the sound
+  // away for a call or another app, and the machine goes on making samples
+  // that nothing is heard through until it is given back.
   audio.notePlay(audio.running, dt);
-  if (audio.running) audio.trim(audio.sampleRate * 0.25);
+  if (audio.running) audio.trim(audio.sampleRate * MAX_QUEUE_MS / 1000);
   else if (now - lastAudioTry > 1000) {
     // A suspended sound card plays nothing, and it comes back on a tap: it is
     // asked again once a second so the game is not left silent for good. The

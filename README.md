@@ -153,7 +153,7 @@ against what the machine makes — and shows them in the menu. **COPY REPORT** p
 the same text on the clipboard, ready to paste where it can be read; where the
 clipboard is refused, the text is left selected in the box for a long press. The
 report is taken while the game runs, so it is taken at the moment the game
-stutters or goes quiet. **SELF TEST** beside it runs the same 61 checks over the
+stutters or goes quiet. **SELF TEST** beside it runs the same 64 checks over the
 CPU, the ULA, the tape, the AY, the snapshots, the ROMs, the sound and the
 machine that `selftest.html` runs, and lists them in the same box — a machine
 that is stopped or wrong says so there.
@@ -166,8 +166,11 @@ afterwards and says the rest of it.
 
 Its **DIAGNOSIS** lines are worked out from the numbers above them rather than
 read off a legend, and each names one part and how far behind it is. Frames well
-under 50 a second, or a loop costing more than a frame, is the phone: the music
-goes with the samples the machine does not get to make. A machine short of the
+under 50 a second, or a loop costing more than half a frame, with the machine
+short of the fifty a second its own clock owes, is the phone: the music goes
+with the samples the machine does not get to make. Late animation frames the
+machine paid back are the phone's own delay and no limit on the machine, which
+runs its own fifty all the same, and the lines say so. A machine short of the
 fifty a second its own clock owes says which of the two took the frames — a debt
 longer than the quarter of a second the loop keeps, or the clocks dropped at a
 stop — and each frame lost is the samples the card is not given. A page held up
@@ -181,18 +184,23 @@ samples the card asks for, rather than running 49.2 frames a second and 852
 samples short for the rest of the run. A machine that makes fewer samples a
 second than the card asks for drains the queue by the difference, and the
 cushion of silence it is kept ahead by is what stops a pull finding it empty
-until that drains it.
+until that drains it. That cushion is 280 ms: the twelve frames a late
+animation frame may be owed, 240 ms, and a pull of 1,024 samples, 21 ms, more —
+a pull that comes inside a late frame finds the cushion, where 80 ms was drained
+by a frame 82 ms late and the queue fell to 9 ms with two pulls 714 samples
+short — and the queue is trimmed over 350 ms.
 Samples missing with the queue short is the crack the ear hears, and the lines
-beside it say what was put back or dropped around it. A card the report calls
-away is iOS holding the sound away from the page — a call or another app on the
-phone — which nothing is heard through until it is given back. And a tune that
-has stopped is in the last lines: the AY written to, or the beeper's flips a
-second on a 48K, which has no AY at all. Every rate it gives is a second of
-play, which is the time the machine ran in — a pause, a page left away, a page
-held up and a tape load it raced are not a phone that is too slow — and
-**LAST SECONDS** lists the last eight of them, each divided by the time its own
-turns ran in, so a drift the whole run's average hides is read as the second it
-happened in.
+beside it say what was put back or dropped around it, the queue's low against
+its cushion, and the longest wait between two animation frames. A card the
+report calls away is iOS holding the sound away from the page — a call or
+another app on the phone — which nothing is heard through until it is given
+back. And a tune that has stopped is in the last lines: the AY written to, or
+the beeper's flips a second on a 48K, which has no AY at all. Every rate it
+gives is a second of play, which is the time the machine ran in — a pause, a
+page left away, a page held up and a tape load it raced are not a phone that is
+too slow — and **LAST SECONDS** lists the last eight of them, each divided by
+the time its own turns ran in, so a drift the whole run's average hides is read
+as the second it happened in.
 
 ## What is emulated
 
@@ -214,5 +222,5 @@ happened in.
   border and reads no key until a ROM is imported.
 - **Snapshots**: `.sna` (48K and 128K) and `.z80` (v1, v2, v3).
 
-`selftest.html` runs 61 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
+`selftest.html` runs 64 checks over the CPU, ULA, tape, AY, snapshots, ROMs, the
 sound and machine code, and reports pass or fail in the page.
