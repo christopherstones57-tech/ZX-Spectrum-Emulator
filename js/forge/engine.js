@@ -117,12 +117,16 @@ start:
   call LOADROOM
   call DRAWROOM
   ; The game opens on its title, over the room it starts in, and waits there
-  ; for the action button: the tune is played from that press, as the playtest
-  ; plays it, and the game begins then rather than under the title. The band
-  ; the title is written on is cleared to the room again as it ends, so the
-  ; sprites are drawn over the room and never over the band. The interrupt is
-  ; let in before the title, since the frame it waits on is the ROM's own.
+  ; for the action button, and the game begins then rather than under the
+  ; title. The tune is played on the title as well: started only from that
+  ; press, a game left on its title was a silent machine — the report read no
+  ; beeper flip in seventy seconds — and it starts again from its first note
+  ; when the game begins. The band the title is written on is cleared to the
+  ; room again as it ends, so the sprites are drawn over the room and never
+  ; over the band. The interrupt is let in before the title, since the frame
+  ; it waits on is the ROM's own.
   ei
+  call TUNESTART
   call TITLE
   ld a,(LIVESSTART)
   ld (LIVES),a
@@ -1357,6 +1361,7 @@ TI_ANY:
   or a
   jr nz,TI_GO
 TI_NEXT:
+  call TUNESTEP       ; the tune's next note when this one has had its frames
   call WAITFRAME      ; a frame of the machine, with the keys read again each
   jr TI_WAIT
 TI_GO:

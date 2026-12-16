@@ -242,7 +242,9 @@ let rafId = 0;
 // slowly getting ahead of a sound card that is fed 48,000 samples a second.
 const FRAME_MS = 69888 / 3500;
 // The most of the clock the machine may owe after a late animation frame: a
-// quarter of a second, which the animation frames after it pay back.
+// quarter of a second, which the animation frames after it pay back. A wait
+// longer than this is no late animation frame but the page itself held up, and
+// it is a stop of the machine rather than a debt it owes (see step).
 const MAX_DEBT = FRAME_MS * 12;
 // The machine's clock is the phone's own: a frame is run for every FRAME_MS it
 // has run in, and the sound is made for that clock alone. The card's queue is
@@ -321,13 +323,34 @@ function step(now, byTimer) {
   // trimmed and the samples dropped are heard as a crack. The clock only goes
   // forward, and the guard keeps a hair of a clock that stood still at nought.
   const wait = now - lastFrame;
-  const dt = Math.max(0, Math.min(wait, MAX_DEBT));
-  // A wait longer than the most that is kept is frames the machine will never
-  // be given: they are counted, since a machine that runs short of its own
-  // fifty a second makes the card fewer samples than it asks for.
-  if (wait > MAX_DEBT) debug.drop((wait - MAX_DEBT) / FRAME_MS, 'gap');
-  if (now > lastFrame) lastFrame = now;
-  frameAcc += dt;
+  // A wait longer than the most the loop keeps is no late animation frame: the
+  // page itself was held up — iOS stopped calling animation frames and the
+  // timer with them, or a spell of the app's own work held the thread — and
+  // the machine did not run in it at all. It is no second of play, as a pause
+  // is none, and read as one it leaves the machine short of its own fifty for
+  // good: the report read 72.6 frames lost at a gap over 12 frames, 49.2
+  // frames a second of the 50.1 it owes, 852 samples a second fewer than the
+  // card asks for, a queue that drained to a cushion put back 75 times and two
+  // pulls that cracked 1,013 samples wide. The page held up is a stop of the
+  // machine instead: what the machine owed before the hold goes with the
+  // stops, the clock starts again from this turn, and what the card has queued
+  // is emptied with its cushion put back, so from here the machine's own fifty
+  // and the card's samples are in step.
+  // The time the machine ran in this turn, which is none of it in the spell the
+  // page was held up for.
+  let dt = 0;
+  if (wait > MAX_DEBT) {
+    dropOwed();
+    debug.held(wait);
+    debug.idle();
+    lastFrame = now;
+    resetSpeed();
+    audio.flush();
+  } else {
+    if (now > lastFrame) lastFrame = now;
+    dt = Math.max(0, wait);
+    frameAcc += dt;
+  }
 
   const t0 = performance.now();
   let frames = 0;
@@ -427,7 +450,7 @@ function step(now, byTimer) {
   // how many samples the machine has made so far, and how far ahead of the card
   // its queue is at this turn.
   const queueMs = audio.ctx ? audio.buffered() * 1000 / audio.sampleRate : 0;
-  debug.second(now, made.count, queueMs, audio.running);
+  debug.second(made.count, queueMs, audio.running);
   updateSpeed(busy, frames, now + raced);
 }
 
@@ -443,8 +466,9 @@ function loseHere(now) {
   debug.idle();
 }
 
-// The frames still owed when the machine stops: they go with the pause or the
-// boot, and the report counts them so a run that lost frames says where.
+// The frames still owed when the machine stops: they go with the pause, the boot
+// or the page held up, and the report counts them so a run that lost frames
+// says where.
 function dropOwed() {
   if (frameAcc > 0) debug.drop(frameAcc / FRAME_MS, 'stop');
   frameAcc = 0;
@@ -1141,7 +1165,7 @@ async function importGames(files) {
 // of it is marked in its own store, so a game built by this code is not built
 // again on every start. It is raised whenever the engine or the game's project
 // with it changes the files that are built.
-const SHIPPED_BUILD = 4;
+const SHIPPED_BUILD = 5;
 
 /** True when two files hold the same bytes. */
 function sameBytes(a, b) {
