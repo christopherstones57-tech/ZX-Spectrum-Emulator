@@ -621,7 +621,14 @@ TS_GO:
   ld a,1
   ld (SND_FRAMES),a
   ld (SND_FRAMES+1),a
-  jp TUNE_LOAD
+  ; The first note starts here, in this frame, and TUNESTEP of the same frame
+  ; takes a frame off it as well: the note is given the frame it was loaded in,
+  ; so it lasts its own frames and not one fewer.
+  call TUNE_LOAD
+  ld hl,(SND_FRAMES)
+  inc hl
+  ld (SND_FRAMES),hl
+  ret
 
 TUNE_LOAD:
   ld a,(SND_LEFT)
@@ -657,6 +664,14 @@ TL_READ:
   ld a,1
   ld (SND_DELAY),a
 TL_OK:
+  ; The note is given its own half period from the moment it is loaded: what
+  ; was left of the last one is not carried into this one. A note of a frame
+  ; was otherwise heard from the last one's steps until its first toggle, and
+  ; the short notes of the tune were pulled out of pitch by it.
+  ld hl,(SND_DELAY)
+  exx
+  ld hl,(SND_DELAY)
+  exx
   ret
 TL_STOP:
   xor a

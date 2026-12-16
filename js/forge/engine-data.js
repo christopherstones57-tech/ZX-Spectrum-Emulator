@@ -39,13 +39,27 @@ function fontLine(text, limit) {
   return codes;
 }
 
+// A frame of the 48K is the sixty-nine thousand, eight hundred and eighty-eight
+// T-states the machine runs in, and the engine counts a note in those frames:
+// the tune's own time is kept in this frame, not in the twenty milliseconds of
+// a fiftieth, since the machine runs fifty and a bit a second (50.08) and a
+// tune timed in twentieths of a second was a step longer every roll — seven
+// and two tenths of a second written as three hundred and sixty-five frames
+// of nineteen point nine seven, which is seven point two nine, ninety
+// milliseconds a roll, and the notes after the first were heard late.
+const FRAME_MS = 69888 / 3500;
+
 /** Beeper half-period in loop steps: a step is twenty-six T-states of SNDCORE. */
 function beeperDelay(midi) {
   const hz = 440 * Math.pow(2, ((midi == null ? 72 : midi) - 69) / 12);
   // 67307 is the 3,500,000 T-states of a second in half, over the 26 of a step,
   // and the steps are spent back to back while the frame is waited for, so a
   // half period of the note's own steps is heard at the pitch it was written with.
-  return Math.max(1, Math.min(65535, Math.round(67307 / Math.max(20, hz))));
+  // The loop spends its steps a hair short of the twenty-six it is counted as
+  // (the last turn of the loop is one branch fewer), so the speaker toggles a
+  // hair early: half a step is added, which is the sharpness the loop was heard
+  // at, and the note is heard at the pitch it was written with.
+  return Math.max(1, Math.min(65535, Math.round(67307 / Math.max(20, hz) + 0.5)));
 }
 
 export function buildGameData(project, report, keyToSpectrum, options = {}) {
@@ -239,12 +253,23 @@ export function buildGameData(project, report, keyToSpectrum, options = {}) {
   const notes = (project.tune.notes || []).slice().sort((a, b) => a.at - b.at);
   const tuneBytes = [];
   const stepMs = project.tune.stepMs || 130;
+  // A note starts where its step falls in the frame the engine counts, and the
+  // frames it lasts are the difference of the two starts, not the rounding of
+  // its own length: a note of a step and a half rounded on its own was a frame
+  // too long or too short every note, and the whole roll was a count of frames
+  // that did not end where the tune did. A note written at the same step as
+  // the one before it still has a frame of its own in a one-voice engine, and
+  // the frame it takes is taken from the next note's start, not from its end.
+  let start = 0;
   notes.forEach((note, i) => {
-    const nextAt = i + 1 < notes.length ? notes[i + 1].at : TUNE_STEPS;
-    // A frame is a fiftieth of a second, so a note lasts its steps in 20ms frames.
-    const frames = Math.max(1, Math.min(255, Math.round(((nextAt - note.at) * stepMs) / 20)));
+    const endAt = i + 1 < notes.length ? notes[i + 1].at : TUNE_STEPS;
+    const endFrame = i + 1 < notes.length
+      ? Math.max(Math.round((endAt * stepMs) / FRAME_MS), start + 1)
+      : Math.round((TUNE_STEPS * stepMs) / FRAME_MS);
+    const frames = Math.max(1, Math.min(255, endFrame - start));
     const delay = beeperDelay(note.pitch);
     tuneBytes.push(delay & 0xff, (delay >> 8) & 0xff, frames);
+    start += frames;
   });
 
   /* ----------------------------------------------------------------- keys */
