@@ -839,8 +839,8 @@ check('The machine notes the ports a program reads', () => {
 // --- debug report ----------------------------------------------------------
 // The report and the live line over the picture are what the emulator says of a
 // stutter or a tune that stops: a few seconds of the machine's own clock are
-// made up here, with the frames its clock lost and the crack in the card, and
-// the two texts are read back for the part each names.
+// made up here, with the frames its clock lost, a page held up and the crack in
+// the card, and the two texts are read back for the part each names.
 function fakeDebugRun() {
   const debug = new DebugLog();
   const audio = new AudioOutput();
@@ -856,13 +856,16 @@ function fakeDebugRun() {
     frames += ran;
     debug.record(now, 1, ran, 0, true, false, false, false, 0);
     made += ran * 958;
-    debug.second(now, made, 0, true);
+    debug.second(made, 0, true);
   }
-  // A gap the clock did not keep, and a pull that found the queue short.
-  debug.drop(2, 'gap');
+  // A debt the loop could not pay back three frames a turn, a page held up
+  // longer than the loop keeps, and a pull that found the queue short.
+  debug.drop(2, 'backlog');
+  debug.held(1500);
   audio.stats.shorts = 1;
   audio.stats.missing = 46;
-  audio.stats.primes = 1;
+  audio.stats.primes = 3;
+  audio.stats.reprimes = 1;
   const machine = {
     is128: false,
     z80: { pc: 0x5ccb },
@@ -897,7 +900,8 @@ check('The debug report names the part behind a stutter', () => {
   const text = buildReport(state);
   eq(text.includes('DIAGNOSIS'), true, 'a verdict worked out from the numbers');
   eq(text.includes('LAST SECONDS'), true, 'the last seconds of play');
-  eq(text.includes('at a gap over 12 frames'), true, 'the frames the clock lost');
+  eq(text.includes('at a debt over 12 frames'), true, 'the frames the clock lost');
+  eq(text.includes('the page held up 1 time for 1.5 s'), true, 'the page held up');
   eq(text.includes('the sound cracked'), true, 'the crack in the card');
   eq(text.includes('the tune is the beeper'), true, 'the tune the beeper plays');
   eq(text.includes('the phone is not the limit'), true, 'a phone that keeps up');
@@ -922,17 +926,58 @@ check('A second of the history counts its own frames and ticks', () => {
   const debug = new DebugLog();
   // A frame a turn, and 958 samples made with it: one frame of a 48K at 48 kHz.
   debug.record(1000, 1, 1, 0, true, false, false, false, 0);
-  debug.second(1020, 958, 0, true);
+  debug.second(958, 0, true);
   debug.record(1020, 1, 1, 0, true, false, false, false, 0);
-  debug.second(1040, 1916, 0, true);
+  debug.second(1916, 0, true);
   // The timer standing in for a late animation frame: it runs a frame of the
   // machine, which is counted with the frames and not with the ticks.
   debug.record(1040, 1, 1, 0, true, false, false, true, 0);
-  debug.second(1060, 2874, 0, true);
+  debug.second(2874, 0, true);
   const b = debug.sec;
   eq(b.ticks, 2, 'the animation frames of the second');
   eq(b.frames, 3, 'the frames the machine ran');
   eq(b.samples, 2874, 'the samples the frames made');
+});
+
+// A second of the history is divided by the time its turns ran in: the turn
+// that opens one ran its frames and made its samples in the gap before it, so
+// that gap is counted in the second's own time. Left out, that gap's frames
+// were counted in the second and its time was not, and every rate read two per
+// cent over — 51.0 frames/s and 48,885 samples/s where the machine ran the
+// fifty and made the 48,000 samples the card asks for.
+check('A second of the history divides by the time its turns ran in', () => {
+  const debug = new DebugLog();
+  for (let i = 0; i < 260; i++) {
+    const now = 1000 + i * 20;
+    debug.record(now, 1, 1, 0, true, false, false, false, 0);
+    debug.second((i + 1) * 958, 0, true);
+  }
+  eq(debug.secs.length > 2, true, 'seconds of the history: ' + debug.secs.length);
+  // The first second opens on the first turn, which waited for no gap: every
+  // one after it is fifty frames of a frame each, 958 samples a frame.
+  for (const b of debug.secs.slice(1)) {
+    eq(Math.round(b.frames * 1000 / b.span), 50, 'frames a second');
+    eq(Math.round(b.samples * 1000 / b.span), 47900, 'samples a second');
+  }
+});
+
+// A second that ran across a stop — a pause, a boot or the page held up — is no
+// second of play: what it had counted is dropped with the stop, and the turns
+// after it start a second of their own. Stretched over the stop, the second
+// reads a handful of ticks a second, which is a machine that stutters when it
+// was the page that was stopped.
+check('A second that ran across a stop is dropped with it', () => {
+  const debug = new DebugLog();
+  debug.record(1000, 1, 1, 0, true, false, false, false, 0);
+  debug.second(958, 0, true);
+  debug.record(1020, 1, 1, 0, true, false, false, false, 0);
+  debug.second(1916, 0, true);
+  debug.idle();
+  debug.record(3020, 1, 1, 0, true, false, false, false, 0);
+  debug.second(2874, 0, true);
+  eq(debug.sec.span, 0, 'the second starts again after the stop');
+  eq(debug.sec.frames, 1, 'and counts the frames run after it');
+  eq(debug.secs.length, 0, 'and nothing is pushed across the stop');
 });
 
 // --- report ---------------------------------------------------------------

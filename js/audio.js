@@ -131,8 +131,11 @@ export class AudioOutput {
     // queue ran out, and the longest gap between two pulls — which is how long
     // the page was held up, and a gap longer than the queue is heard as one.
     // The counts beside them say where a crack in the sound came from: a pull
-    // that ran the queue out, the cushion put back, the trim that dropped what
-    // the queue was too full to hold, and the spells the card spent away.
+    // that ran the queue out, the cushion put back — the ones put back at such a
+    // pull and the rest counted apart, since a cushion put back as the sound
+    // starts again or after a tape load raced is no crack at all — the trim that
+    // dropped what the queue was too full to hold, and the spells the card
+    // spent away.
     this.stats = {
       pumps: 0,
       missing: 0,
@@ -143,6 +146,7 @@ export class AudioOutput {
       high: 0,
       shorts: 0,
       primes: 0,
+      reprimes: 0,
       trims: 0,
       awaySpells: 0,
       awayMs: 0
@@ -362,6 +366,10 @@ export class AudioOutput {
     // made a frame more than a pull takes.
     if (short) {
       stats.shorts++;
+      // The cushion is put back here because a pull found it short, which is
+      // the crack; one put back as the sound starts again or after a race is
+      // no crack, and the report counts the two apart.
+      stats.reprimes++;
       this.prime();
     }
   }

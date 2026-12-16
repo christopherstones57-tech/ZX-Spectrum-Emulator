@@ -73,12 +73,15 @@ export class DebugLog {
     // page was away, is not a machine that has made too little sound.
     this.playMs = 0;
     // The frames the machine's clock owed and threw away, so a machine that
-    // runs short of its own fifty says which of the three took them: a gap
-    // longer than the debt kept, a backlog longer than the same, or the clock
-    // dropped at a pause or a boot.
-    this.lostGap = 0;
+    // runs short of its own fifty says which of the two took them: a debt
+    // longer than the loop keeps, or the clocks dropped at a stop.
     this.lostBacklog = 0;
     this.lostStop = 0;
+    // The spells the page was held up for longer than the loop keeps, and how
+    // long they lasted: the machine did not run in them at all, so they are no
+    // second of play and took no frames of the machine's own.
+    this.holds = 0;
+    this.holdMs = 0;
     // The pauses of the machine and the time they lasted: the pair of them is
     // the time the report's play time leaves out.
     this.stops = 0;
@@ -87,6 +90,10 @@ export class DebugLog {
     // and the live line over the picture are read from.
     this.secs = [];
     this.sec = null;
+    // The gap the last turn waited for, which is the time the frames it ran
+    // were run in: the second those frames are counted in counts it as its own
+    // time.
+    this.lastGap = 0;
     // The ticks and frames since the last second was read, which are put into
     // the second still filling when the sound's own numbers arrive, and the
     // samples the machine had made then, which is where that second starts
@@ -98,15 +105,27 @@ export class DebugLog {
     this.lastMade = 0;
   }
 
-  // Frames the clock owed and threw away, by why: 'gap' is a wait longer than
-  // the debt the loop keeps, 'backlog' a debt longer than the same, 'stop' the
-  // clocks dropped when the machine was paused or booted. They are the frames
+  // Frames the clock owed and threw away, by why: 'backlog' is a debt longer
+  // than the quarter of a second the loop keeps, which is a phone too slow to
+  // pay it back three frames a turn, and 'stop' the clocks dropped when the
+  // machine was paused, booted or held up with the page. They are the frames
   // the machine did not run, which are the samples the card is not given.
   drop(frames, why) {
     if (!(frames > 0)) return;
-    if (why === 'gap') this.lostGap += frames;
-    else if (why === 'backlog') this.lostBacklog += frames;
+    if (why === 'backlog') this.lostBacklog += frames;
     else this.lostStop += frames;
+  }
+
+  // The page held up for longer than the most the loop keeps: the machine did
+  // not run in the spell at all, so it is no second of play and took no frames
+  // of its own — the loop starts the clock again after it and empties the
+  // card's queue with its cushion put back, so the machine's own fifty and the
+  // card's samples are in step from there. The spell and the time it lasted
+  // are what the report reads.
+  held(ms) {
+    if (!(ms > 0)) return;
+    this.holds++;
+    this.holdMs += ms;
   }
 
   // A pause of the machine, and how long it lasted: the report's play time is
@@ -121,7 +140,7 @@ export class DebugLog {
   // One second of the machine as the report's history and the live line over
   // the picture read it: the ticks and frames run, the samples made and the
   // queue the card pulled from.
-  second(now, made, queueMs, running) {
+  second(made, queueMs, running) {
     let b = this.sec;
     if (!b) {
       // The samples made since the last turn belong to this second as its ticks
@@ -132,11 +151,20 @@ export class DebugLog {
       // more than the samples beside it — 51.0 frames/s where 47924 samples/s
       // is the fifty it ran.
       b = this.sec = {
-        t: now, span: 0, ticks: 0, frames: 0, made: this.lastMade, samples: 0,
+        span: 0, ticks: 0, frames: 0, made: this.lastMade, samples: 0,
         low: queueMs, high: queueMs, away: 0
       };
     }
-    b.span = now - b.t;
+    // The time this second's turns ran in is the gaps they waited for, which
+    // is the time the frames they ran were run in: the turn that opens a
+    // second ran its frames in the gap before it, so that gap is counted here
+    // too. Measured from the moment of the turn itself, that gap's frames are
+    // counted in the second and its time is not, and every rate it gives reads
+    // two per cent over — 51.0 frames/s and 48,885 samples/s where the machine
+    // ran the fifty and made the 48,000 samples the card asks for. Wall time
+    // is not this time either: a tape load that was raced in it is no second
+    // of the machine's own.
+    b.span += this.lastGap;
     b.ticks += this.newTicks;
     b.frames += this.newFrames;
     this.newTicks = 0;
@@ -162,6 +190,10 @@ export class DebugLog {
   record(now, busy, frames, warped, drawn, hidden, behind, byTimer, raced) {
     const gap = this.lastNow && this.firstNow ? now - this.lastNow : 0;
     if (!this.firstNow) this.firstNow = now;
+    // The gap this turn waited for is the time the frames it runs are run in,
+    // so the second they are counted in counts that gap as its own time (see
+    // second).
+    this.lastGap = gap;
     this.lastNow = now + (raced || 0);
     // The gap between two animation frames is measured from the last animation
     // frame alone: a timer tick that stands in for a late one is not an
@@ -207,10 +239,21 @@ export class DebugLog {
   }
 
   // No animation frame is being handled — the machine is paused or not running
-  // yet — so the next gap is not a wait for one and would read as a stall.
+  // yet, or the page was held up — so the next gap is not a wait for one and
+  // would read as a stall.
   idle() {
     this.lastNow = 0;
     this.lastRaf = 0;
+    this.lastGap = 0;
+    // A second that ran across a stop is no second of play: what it counted so
+    // far is dropped with the stop rather than divided by a span stretched over
+    // it, which would read as a handful of ticks a second. The samples made
+    // before the stop were already counted in the last second the history
+    // keeps, and none is made during it, so the next second starts from the
+    // count the last turn left.
+    this.sec = null;
+    this.newTicks = 0;
+    this.newFrames = 0;
   }
 }
 
@@ -223,9 +266,9 @@ function push(list, value) {
 export function buildReport(state) {
   const { debug, machine, audio, settings, roms, samples, paused, hidden } = state;
   // The seconds of play are the ones the machine ran in: a pause, a page that was
-  // away and a tape load that was raced make no frames and no samples, so counting
-  // them would read as a phone that is too slow and a machine that makes too
-  // little sound, when neither is so.
+  // away or held up and a tape load that was raced make no frames and no samples,
+  // so counting them would read as a phone that is too slow and a machine that
+  // makes too little sound, when neither is so.
   const playSec = Math.max(0.001, debug.playMs / 1000);
   const raf = statsOf(debug.rafMs);
   const loop = statsOf(debug.loopMs);
@@ -264,13 +307,12 @@ export function buildReport(state) {
     + debug.frames + ' (' + (debug.frames / playSec).toFixed(1) + '/s) · empty ticks '
     + debug.empty + ' (' + share(debug.empty, debug.ticks) + '%)');
   // The frames the machine's own clock owed and never ran: they are the sound
-  // the card is not given, and which of the three took them says where the
+  // the card is not given, and which of the two took them says where the
   // machine fell short of its own fifty a second.
   const owed = debug.playMs / FRAME_MS;
-  const lost = debug.lostGap + debug.lostBacklog + debug.lostStop;
-  line('  owed ' + f1(owed) + ' frames · lost ' + f1(lost) + ' (a gap over 12 frames '
-    + f1(debug.lostGap) + ', a backlog over 12 ' + f1(debug.lostBacklog)
-    + ', at a stop ' + f1(debug.lostStop) + ')');
+  const lost = debug.lostBacklog + debug.lostStop;
+  line('  owed ' + f1(owed) + ' frames · lost ' + f1(lost) + ' (a debt over 12 frames '
+    + f1(debug.lostBacklog) + ', at a stop ' + f1(debug.lostStop) + ')');
   line('  drawn ' + debug.drawn + ' · picture unchanged ' + debug.same
     + ' · behind the clock ' + debug.behind + ' · steps of two frames ' + debug.jumped
     + ' · warped ' + debug.warps + ' · while the menu was open ' + debug.hiddenTicks);
@@ -278,13 +320,21 @@ export function buildReport(state) {
     + ' — used only while animation frames are late or stopped');
   line('  stopped ' + debug.stops + ' time' + (debug.stops === 1 ? '' : 's') + ' for '
     + (debug.stoppedMs / 1000).toFixed(1) + ' s — left out of the play time above');
+  // The page held up for longer than the loop keeps: the machine did not run in
+  // it at all, so no frame of its own and no sample of the card came of it.
+  if (debug.holds) {
+    line('  the page held up ' + debug.holds + ' time' + (debug.holds === 1 ? '' : 's')
+      + ' for ' + (debug.holdMs / 1000).toFixed(1) + ' s — the machine did not run in it,'
+      + ' and it is left out of the play time above');
+  }
   line('');
   line('SOUND');
   line('  card ' + cardLine(audio, card));
   line('  pulls ' + card.pumps + ' · longest gap ' + Math.round(card.gapMax)
     + ' ms · missing ' + card.missing + ' samples · dropped ' + card.dropped);
   line('  short ' + card.shorts + ' pulls · cushion put back ' + card.primes
-    + ' times · trim dropped ' + card.trims + ' times');
+    + ' times (' + card.reprimes + ' at a short pull) · trim dropped '
+    + card.trims + ' times');
   const rate = samples && playSec > 0.5 ? samples.count / playSec : 0;
   const asked = audio.ctx ? audio.ctx.sampleRate : 48000;
   line('  the machine makes ' + (rate ? Math.round(rate) : '-') + ' samples/s · the card asks for '
@@ -319,10 +369,10 @@ export function buildReport(state) {
   return out.join('\n');
 }
 
-// The verdict the numbers give, as lines: the phone, the machine's own clock,
-// the samples the card asks for, the crack in the sound, the card taken away
-// and the tune. Each is worked out from the counts above, so a run says which
-// part is behind it and how far.
+// The verdict the numbers give, as lines: the phone, the page held up, the
+// machine's own clock, the samples the card asks for, the crack in the sound,
+// the card taken away and the tune. Each is worked out from the counts above,
+// so a run says which part is behind it and how far.
 function diagnose(state, playSec, raf, loop, rate) {
   const { debug, machine, audio } = state;
   const card = audio.stats;
@@ -344,15 +394,26 @@ function diagnose(state, playSec, raf, loop, rate) {
       + ' ms and a tick costs ' + f1(loop.mean) + ' ms');
   }
 
+  // The page held up: iOS stopped animation frames and the timer both, or a
+  // spell of work held the thread, and the machine did not run at all in it. It
+  // is no second of play — the machine's own fifty is not short by it — but
+  // nothing is made for the card while it lasts, which is the crack heard in
+  // place of the tune.
+  if (debug.holds) {
+    say('the page was held up ' + debug.holds + ' time' + (debug.holds === 1 ? '' : 's')
+      + ' for ' + (debug.holdMs / 1000).toFixed(1) + ' s · the machine did not run in it,'
+      + ' so it is no second of play, and the sound stops with the card for as long as '
+      + 'it lasts, since nothing is made for it');
+  }
+
   // The machine against its own clock: frames owed over frames run.
   const owedRate = 1000 / FRAME_MS;
   const frameRate = debug.frames / playSec;
-  const lost = debug.lostGap + debug.lostBacklog + debug.lostStop;
+  const lost = debug.lostBacklog + debug.lostStop;
   const shortFrames = owedRate - frameRate;
   if (shortFrames > 0.05) {
     const why = [];
-    if (debug.lostGap > 0.5) why.push(f1(debug.lostGap) + ' at a gap over 12 frames');
-    if (debug.lostBacklog > 0.5) why.push(f1(debug.lostBacklog) + ' at a backlog over 12');
+    if (debug.lostBacklog > 0.5) why.push(f1(debug.lostBacklog) + ' at a debt over 12 frames');
     if (debug.lostStop > 0.5) why.push(f1(debug.lostStop) + ' where it stopped');
     const total = lost > 0.5 ? f1(lost) + ' frames lost'
       : f1(shortFrames * playSec) + ' frames short, and none of them at the clock\'s caps';
@@ -392,7 +453,8 @@ function diagnose(state, playSec, raf, loop, rate) {
     say('the sound cracked: ' + card.shorts + ' pulls found the queue short and '
       + card.missing + ' samples were missing · the cushion of '
       + Math.round(audio.cushionMs || 0) + ' ms was put back ' + card.primes
-      + ' times · the trim dropped ' + card.dropped + ' samples');
+      + ' times, ' + card.reprimes + ' of them at a pull that found it short · '
+      + 'the trim dropped ' + card.dropped + ' samples');
   } else if (card.dropped > 0) {
     say('no crack: the queue was never short, and the trim dropped ' + card.dropped
       + ' samples to keep the sound with the picture');
