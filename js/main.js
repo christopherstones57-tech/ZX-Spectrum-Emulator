@@ -2562,6 +2562,34 @@ function bindUI() {
   }, { passive: false });
 }
 
+// ------------------------------------------------------------------- splash
+// The app opens on the splash, which has the maker's name and the permission
+// the boot ROMs are distributed under. It stays until a key or a tap, so the
+// words are read at any pace, and it then fades out and is taken out of the
+// page.
+//
+// The press that clears it is not given to the machine behind it: a key typed at
+// the splash would otherwise land in the ROM the moment the app is open.
+function showSplash() {
+  const splash = $('splash');
+  if (!splash) return;
+  let gone = false;
+  const dismiss = (e) => {
+    if (gone) return;
+    gone = true;
+    if (e && e.type === 'keydown') {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    window.removeEventListener('keydown', dismiss, true);
+    window.removeEventListener('pointerdown', dismiss, true);
+    splash.classList.add('gone');
+    setTimeout(() => splash.remove(), 500);
+  };
+  window.addEventListener('keydown', dismiss, true);
+  window.addEventListener('pointerdown', dismiss, true);
+}
+
 // ----------------------------------------------------------------------- init
 async function init() {
   setupCanvas();
@@ -2639,4 +2667,5 @@ async function init() {
   setInterval(watchFrame, FRAME_MS / 2);
 }
 
+showSplash();
 init();
