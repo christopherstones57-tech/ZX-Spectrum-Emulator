@@ -36,8 +36,8 @@ Add **GJPUSH_TOKEN** at <https://github.com/christopherstones57-tech/ZX-Spectrum
 | Secret | Value | Notes |
 | --- | --- | --- |
 | `GJPUSH_TOKEN` | GJPush service API token | required for automatic uploads |
-| `GAMEJOLT_GAME_ID` | `1135231` | optional: the workflow already defaults to this game ID |
-| `GAMEJOLT_PACKAGE_ID` | `1169206` | optional: the workflow already defaults to this package ID |
+| `GAMEJOLT_GAME_ID` | `1135231` | set; the workflow also defaults to this game ID |
+| `GAMEJOLT_PACKAGE_ID` | `1169206` | set; the workflow also defaults to this package ID |
 
 GJPush is Game Jolt's experimental upload CLI. Its token is handed out by Game Jolt (yariv@gamejolt.com); a normal Game Jolt API key is not the same thing. Tokens are requested with the Game Jolt profile and game page links — for this game, <https://gamejolt.com/@Stonky73> and <https://gamejolt.com/games/zx-spectrum-emulator/1135231>. When the token arrives, paste it into the `GJPUSH_TOKEN` secret. The next push to `main`, or **Run workflow**, uploads both builds automatically.
 
