@@ -306,6 +306,7 @@ function step(now, byTimer) {
     lastHudAt = now;
     updateHud();
   }
+  pollGamepad();
   if (!running) { loseHere(now); return; }
   if (paused) { loseHere(now); return; }
 
@@ -1901,6 +1902,10 @@ function showKeyboard(show) {
 
 // -------------------------------------------------------------------- joystick
 const joy = { dx: 0, dy: 0, fire: false };
+// The on-screen stick and a controller each keep what they are holding: the
+// controller wins a direction it is pushing, and either of them can fire.
+const touchJoy = { dx: 0, dy: 0, fire: false };
+const padJoy = { dx: 0, dy: 0, fire: false };
 
 // A finger can come up anywhere — off the stick, off FIRE, over the picture — and
 // iOS does not always hand that release to the control the drag started on, since
@@ -1944,11 +1949,26 @@ function releaseControls() {
   activePointers.clear();
   for (const release of Array.from(heldPointers.values())) release();
   heldPointers.clear();
+  touchJoy.dx = 0;
+  touchJoy.dy = 0;
+  touchJoy.fire = false;
+  padJoy.dx = 0;
+  padJoy.dy = 0;
+  padJoy.fire = false;
   joy.dx = 0;
   joy.dy = 0;
   joy.fire = false;
   const stick = $('stick');
   if (stick) stick.style.transform = 'translate(0,0)';
+  applyJoystick();
+}
+
+// The joystick the machine reads: the controller's direction when it is pushing
+// one, else the on-screen stick's, and either one's fire button.
+function updateJoy() {
+  joy.dx = padJoy.dx || touchJoy.dx;
+  joy.dy = padJoy.dy || touchJoy.dy;
+  joy.fire = padJoy.fire || touchJoy.fire;
   applyJoystick();
 }
 
@@ -2004,6 +2024,8 @@ function applyJoystick() {
   kb.matrixRow();
   syncKeyVisuals();
   syncPadArrows();
+  const fireBtn = $('btn-fire');
+  if (fireBtn) fireBtn.classList.toggle('on', joy.fire);
 }
 
 // The cross lights the directions it is holding, so a thumb can see what it
@@ -2047,22 +2069,22 @@ function setupJoystick() {
       // A cross has four directions and nothing in between: the middle is a
       // dead zone, and a corner gives the two directions it lies between.
       const step = 0.5;
-      joy.dx = dx < -step ? -1 : dx > step ? 1 : 0;
-      joy.dy = dy < -step ? -1 : dy > step ? 1 : 0;
-      applyJoystick();
+      touchJoy.dx = dx < -step ? -1 : dx > step ? 1 : 0;
+      touchJoy.dy = dy < -step ? -1 : dy > step ? 1 : 0;
+      updateJoy();
       return;
     }
-    joy.dx = dx;
-    joy.dy = dy;
+    touchJoy.dx = dx;
+    touchJoy.dy = dy;
     stick.style.transform = 'translate(' + (dx * r.width * 0.28).toFixed(1) + 'px,' + (dy * r.height * 0.28).toFixed(1) + 'px)';
-    applyJoystick();
+    updateJoy();
   };
 
   const end = () => {
-    joy.dx = 0;
-    joy.dy = 0;
+    touchJoy.dx = 0;
+    touchJoy.dy = 0;
     stick.style.transform = 'translate(0,0)';
-    applyJoystick();
+    updateJoy();
   };
 
   pad.addEventListener('pointerdown', (e) => {
@@ -2096,13 +2118,137 @@ function setupJoystick() {
     holdPointer(id, () => {
       if (firePointer !== id) return;
       firePointer = null;
-      joy.fire = false;
-      applyJoystick();
+      touchJoy.fire = false;
+      updateJoy();
     });
     try { fire.setPointerCapture(id); } catch (err) { /* ignore */ }
-    joy.fire = true;
-    applyJoystick();
+    touchJoy.fire = true;
+    updateJoy();
   });
+}
+
+// ------------------------------------------------------------------- gamepad
+// A wired or Bluetooth Xbox controller — and any other controller the browser
+// reports as a standard gamepad — drives the same joystick as the on-screen
+// stick: the left stick or D-pad moves, and the face buttons and either trigger
+// fire. A controller's state is handed out only when it is asked for, so the
+// pad is read with the machine's clock in pollGamepad() rather than from
+// events: an untouched controller is left alone, and one taken away lets go of
+// what it was holding.
+const GAMEPAD_DEADZONE = 0.28;
+const GAMEPAD_FIRE_BUTTONS = [0, 1, 2, 3, 6, 7]; // A, B, X, Y, LT, RT
+const GAMEPAD_HINT = 'Wired or Bluetooth Xbox controller: left stick or D-pad moves, '
+  + 'A (or any face button or trigger) fires.';
+let gamepadHintLabel = null;
+let gamepadHoldOff = false;
+
+function gamepadButton(pad, index) {
+  const b = pad.buttons && pad.buttons[index];
+  if (!b) return false;
+  return !!b.pressed || (b.value || 0) > 0.5;
+}
+
+function connectedGamepad() {
+  if (typeof navigator.getGamepads !== 'function') return null;
+  let pads;
+  try { pads = navigator.getGamepads(); } catch (err) { return null; }
+  if (!pads) return null;
+  let other = null;
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (!pad || pad.connected === false) continue;
+    if (pad.mapping === 'standard' || /xbox/i.test(pad.id || '')) return pad;
+    if (!other) other = pad;
+  }
+  return other;
+}
+
+function updateGamepadHint(pad) {
+  const hint = $('gamepad-hint');
+  if (!hint) return;
+  const id = pad ? (pad.id || 'Controller') : '';
+  if (id === gamepadHintLabel) return;
+  gamepadHintLabel = id;
+  if (!pad) {
+    hint.textContent = GAMEPAD_HINT;
+    return;
+  }
+  const label = (pad.id || 'Controller').replace(/\s*\(.*$/, '').trim() || 'Controller';
+  hint.textContent = label + ' connected — left stick or D-pad moves, '
+    + 'A (or any face button or trigger) fires.';
+}
+
+function setPadJoy(dx, dy, fire) {
+  if (padJoy.dx === dx && padJoy.dy === dy && padJoy.fire === fire) return;
+  padJoy.dx = dx;
+  padJoy.dy = dy;
+  padJoy.fire = fire;
+  updateJoy();
+  if (dx || dy || fire) ensureAudio();
+}
+
+function pollGamepad() {
+  const pad = connectedGamepad();
+  updateGamepadHint(pad);
+  if (!pad) {
+    gamepadHoldOff = false;
+    setPadJoy(0, 0, 0);
+    return;
+  }
+
+  let anyButton = false;
+  const buttonCount = pad.buttons ? pad.buttons.length : 0;
+  for (let i = 0; i < buttonCount; i++) {
+    const b = pad.buttons[i];
+    if (b && (b.pressed || (b.value || 0) > 0.5)) { anyButton = true; break; }
+  }
+
+  // The splash is cleared by a controller button as it is by a key: the press
+  // that clears it is not given to the machine, which waits for the buttons to
+  // come up before the controller drives the game.
+  const splash = $('splash');
+  if (splash && !splash.classList.contains('gone')) {
+    if (anyButton) {
+      gamepadHoldOff = true;
+      window.dispatchEvent(new Event('gamepadbuttondown'));
+    }
+    setPadJoy(0, 0, 0);
+    return;
+  }
+  if (gamepadHoldOff) {
+    if (anyButton) {
+      setPadJoy(0, 0, 0);
+      return;
+    }
+    gamepadHoldOff = false;
+  }
+
+  let dx = 0;
+  let dy = 0;
+  const axes = pad.axes || [];
+  const ax = Number(axes[0]) || 0;
+  const ay = Number(axes[1]) || 0;
+  const mag = Math.hypot(ax, ay);
+  if (mag > GAMEPAD_DEADZONE) {
+    const nx = ax / mag;
+    const ny = ay / mag;
+    if (nx > 0.38) dx = 1;
+    else if (nx < -0.38) dx = -1;
+    if (ny > 0.38) dy = 1;
+    else if (ny < -0.38) dy = -1;
+  }
+  // The D-pad is buttons 12-15 in the standard mapping, and takes over the
+  // axis it is pressed on: a stick resting off-centre never fights it.
+  if (gamepadButton(pad, 12)) dy = -1;
+  if (gamepadButton(pad, 13)) dy = 1;
+  if (gamepadButton(pad, 14)) dx = -1;
+  if (gamepadButton(pad, 15)) dx = 1;
+
+  let fire = false;
+  for (const index of GAMEPAD_FIRE_BUTTONS) {
+    if (gamepadButton(pad, index)) { fire = true; break; }
+  }
+  setPadJoy(dx, dy, fire);
 }
 
 // ---------------------------------------------------------------------- drawer
@@ -2583,11 +2729,13 @@ function showSplash() {
     }
     window.removeEventListener('keydown', dismiss, true);
     window.removeEventListener('pointerdown', dismiss, true);
+    window.removeEventListener('gamepadbuttondown', dismiss, true);
     splash.classList.add('gone');
     setTimeout(() => splash.remove(), 500);
   };
   window.addEventListener('keydown', dismiss, true);
   window.addEventListener('pointerdown', dismiss, true);
+  window.addEventListener('gamepadbuttondown', dismiss, true);
 }
 
 // ----------------------------------------------------------------------- init

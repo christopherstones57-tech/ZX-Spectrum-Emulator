@@ -76,7 +76,7 @@ What is emulated
 - Machine: 48K (16 KB ROM, 48 KB RAM) and 128K (two 16 KB ROMs, 128 KB RAM in three paged slots, AY), paging through port 0x7FFD.
 - Tape: TAP and TZX (standard, turbo, pure tone/pure data, pulse sequences, loops and pauses) turned into an EAR timeline in T states, so the ROM loads them itself.
 - Snapshots: .sna (48K and 128K) and .z80 (v1, v2 and v3).
-- Joystick: Kempston, Sinclair, QAOP and Cursor layouts, with a stick, a D-pad or the on-screen Spectrum keyboard.
+- Joystick: Kempston, Sinclair, QAOP and Cursor layouts, with a stick, a D-pad or the on-screen Spectrum keyboard — and a wired or Bluetooth Xbox controller (left stick or D-pad moves, A or any face button or trigger fires).
 
 Getting started
 The emulator brings no boot ROM of its own. Open MENU, Boot ROMs, IMPORT and pick a 48 BASIC 48.rom (16 KB), or a 128's two 16 KB ROMs (or one 32 KB pair). The images are kept in IndexedDB on this device. MENU, Game, Load Tape or Snapshot loads a .tap, .tzx, .sna or .z80 file. MENU, Games library keeps a folder of games, and IMPORT SHIPPED GAMES adds the game that comes with the emulator.

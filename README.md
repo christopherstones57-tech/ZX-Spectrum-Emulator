@@ -120,6 +120,12 @@ another link has a library and save states of its own.
 - **STICK or D-PAD** in **MENU → Joystick** changes the control itself: a stick
   for fine control, or a cross of four fixed directions whose corners give the
   diagonals, which suits games that only know four ways to go.
+- **Xbox controller** — wired or Bluetooth — drives the same joystick through the
+  browser's Gamepad API: the left stick or D-pad moves, and A, B, X, Y or either
+  trigger fires. The Joystick panel in the menu says when a controller is
+  connected. A controller button also clears the splash, and that press is not
+  given to the machine; the on-screen stick, FIRE and keyboard keep working
+  alongside it.
 - **KEYBOARD** shows the Spectrum keyboard under the picture, over the joystick
   row, which stay usable: CAPS SHIFT and SYMBOL SHIFT latch, so SYMBOL SHIFT and
   then a key gives you the symbol written under it. A keyword is not a shifted
