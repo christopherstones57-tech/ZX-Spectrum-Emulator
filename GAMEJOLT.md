@@ -1,22 +1,24 @@
 # Game Jolt publishing
 
-The emulator's Game Jolt page is at <https://gamejolt.com/games/zx-spectrum-emulator/1135231> (Early Access, All Ages). The repository is wired to build a browser build and a downloadable Windows zip and upload both to Game Jolt from GitHub Actions.
+The emulator's Game Jolt page is live at <https://gamejolt.com/games/zx-spectrum-emulator/1135231> (Early Access, All Ages), with version **0.1.0** published: a Browser **HTML** build for **Play** and `ZX-Spectrum-Emulator-Windows.zip` for the Windows **Download**. The repository builds both from source on GitHub Actions and keeps the latest zips on the `gamejolt-build` branch for Game Jolt to fetch.
 
 ## Game Jolt page
 
 | Item | Value |
 | --- | --- |
-| Game page | <https://gamejolt.com/games/zx-spectrum-emulator/1135231> (game ID `1135231`) |
+| Game page | <https://gamejolt.com/games/zx-spectrum-emulator/1135231> (game ID `1135231`) — published |
 | Package | ZX Spectrum Emulator (`1169206`), free, primary |
+| Release | `0.1.0` (release ID `1583838`) — published with 2 builds |
 | Maturity | All Ages |
 | Thumbnail | uploaded (1280×720 PNG) on the Design tab |
 | Website link | <https://christopherstones57-tech.github.io/ZX-Spectrum-Emulator/> |
 | Repository | <https://github.com/christopherstones57-tech/ZX-Spectrum-Emulator> |
-| Browser build | `ZX-Spectrum-Emulator-browser.zip`, uploaded as a Browser **HTML** build |
-| Windows download | `ZX-Spectrum-Emulator-Windows.zip`, with `ZX Spectrum Emulator.exe` at the root, uploaded as a downloadable build |
-| Repository secret still needed | `GJPUSH_TOKEN` (see below) |
+| Browser build | `ZX-Spectrum-Emulator-browser.zip`, 232 KB, `HTMLActive` at **1000 × 750** |
+| Windows download | `ZX-Spectrum-Emulator-Windows.zip`, with `ZX Spectrum Emulator.exe` at the root, `DownloadableActive` for **Windows** and **Windows 64-bit**, launch option `ZX Spectrum Emulator.exe` |
+| Latest zips | <https://raw.githubusercontent.com/christopherstones57-tech/ZX-Spectrum-Emulator/gamejolt-build/ZX-Spectrum-Emulator-browser.zip> and <https://raw.githubusercontent.com/christopherstones57-tech/ZX-Spectrum-Emulator/gamejolt-build/ZX-Spectrum-Emulator-Windows.zip> |
+| Repository secrets | `GAMEJOLT_GAME_ID` and `GAMEJOLT_PACKAGE_ID` set; `GJPUSH_TOKEN` still needed for automatic GJPush uploads |
 
-The game page, package, thumbnail and maturity rating are created; the page is still a draft. The remaining Game Jolt dashboard fields are optional artwork (a 1280×320 Game Header and in-context screenshots on the Design tab) and **Publish** on the manage page once the first release is uploaded. The build cards also need their platform fields: the browser build uses **Width `1000`** and **Height `750`**; the Windows zip's card needs **Windows** and **Windows 64-bit** ticked (the ZIP is portable, so **Is Installer?** stays off) with launch option **`ZX Spectrum Emulator.exe`**.
+The game page, package, thumbnail, maturity rating, release `0.1.0` and its two build cards are complete. Optional extras on the Design tab are a 1280×320 Game Header and in-context screenshots.
 
 ## What the workflow does
 
@@ -26,8 +28,8 @@ The game page, package, thumbnail and maturity rating are created; the page is s
 - **publish** (ubuntu, after **windows**) — packs the app's own files listed in `scripts/gamejolt-files.txt` twice:
   - `ZX-Spectrum-Emulator-browser.zip`: `index.html`, its scripts, its stylesheet and the icons, with `index.html` at the root. This is the build Game Jolt plays in the page.
   - `ZX-Spectrum-Emulator-Windows.zip`: the same files plus `ZX Spectrum Emulator.exe` at the root, stored whole. This is the download Windows players unzip and run.
-  - It checks that `index.html` is at the root of the browser zip and `ZX Spectrum Emulator.exe` is at the root of the Windows zip, writes `SHA256SUMS.txt`, and attaches the two zips and the checksums to the run as the `gamejolt-browser-build`, `gamejolt-windows-build` and `gamejolt-checksums` artifacts.
-- **upload** (ubuntu, after both) — when `GJPUSH_TOKEN` is set, downloads the two zips and uploads both to the same Game Jolt release with Game Jolt's official [GJPush](https://github.com/gamejolt/cli) CLI. The browser zip goes first with `--browser` (creating the release); the Windows zip follows without `--browser`, which is GJPush's downloadable build mode. The release version is `0.1.<run number>` automatically, or the `release` input given when the workflow is run by hand. Without the secret the job stays green and prints a notice, and the zips remain attached to the run.
+  - It checks that `index.html` is at the root of the browser zip and `ZX Spectrum Emulator.exe` is at the root of the Windows zip, writes `SHA256SUMS.txt`, attaches the two zips and the checksums to the run as the `gamejolt-browser-build`, `gamejolt-windows-build` and `gamejolt-checksums` artifacts, and force-pushes the zips to the one-commit `gamejolt-build` branch so `raw.githubusercontent.com` serves them to the Game Jolt dashboard (CORS `*`).
+- **upload** (ubuntu, after both) — when `GJPUSH_TOKEN` is set, downloads the two zips and uploads both to the same Game Jolt release with Game Jolt's official [GJPush](https://github.com/gamejolt/cli) CLI. The browser zip goes first with `--browser` (creating the release); the Windows zip follows without `--browser`, which is GJPush's downloadable build mode. The release version is `0.1.<run number>` automatically, or the `release` input given when the workflow is run by hand. Without the secret the job stays green and prints a notice, and the zips remain on the `gamejolt-build` branch and in the run's artifacts.
 
 ## Repository secret
 
@@ -35,29 +37,19 @@ Add **GJPUSH_TOKEN** at <https://github.com/christopherstones57-tech/ZX-Spectrum
 
 | Secret | Value | Notes |
 | --- | --- | --- |
-| `GJPUSH_TOKEN` | GJPush service API token | required for automatic uploads |
+| `GJPUSH_TOKEN` | GJPush service API token | required for future automatic GJPush uploads |
 | `GAMEJOLT_GAME_ID` | `1135231` | set; the workflow also defaults to this game ID |
 | `GAMEJOLT_PACKAGE_ID` | `1169206` | set; the workflow also defaults to this package ID |
 
-GJPush is Game Jolt's experimental upload CLI. Its token is handed out by Game Jolt (yariv@gamejolt.com); a normal Game Jolt API key is not the same thing. Tokens are requested with the Game Jolt profile and game page links — for this game, <https://gamejolt.com/@Stonky73> and <https://gamejolt.com/games/zx-spectrum-emulator/1135231>. When the token arrives, paste it into the `GJPUSH_TOKEN` secret. The next push to `main`, or **Run workflow**, uploads both builds automatically.
+GJPush is Game Jolt's experimental upload CLI. Its token is handed out by Game Jolt (yariv@gamejolt.com); a normal Game Jolt API key is not the same thing. Tokens are requested with the Game Jolt profile and game page links — for this game, <https://gamejolt.com/@Stonky73> and <https://gamejolt.com/games/zx-spectrum-emulator/1135231>. Release `0.1.0` was uploaded from the `gamejolt-build` zips through the dashboard because the token is not set yet; once the token is in the secret, the next push or **Run workflow** uploads both builds automatically.
 
-## What GJPush can and cannot set
+## Build cards
 
-GJPush uploads the browser zip as a browser build and the Windows zip as a downloadable build; it does not set a build's platform ticks or its HTML embed size. After an automatic upload, open the release edit tab in the Game Jolt dashboard once:
+The live `0.1.0` cards already have their fields set: the browser build is **Width `1000`**, **Height `750`** (`HTMLActive`), and the Windows zip has **Windows** and **Windows 64-bit** ticked with launch options **`ZX Spectrum Emulator.exe`** (`DownloadableActive`). GJPush does not set platform ticks or HTML embed sizes itself, so after a future automatic upload those fields belong on the new release's build cards.
 
-- On the browser build card set **Width `1000`** and **Height `750`**, so the build reads `HTMLActive` instead of `HTMLIncomplete`.
-- On the Windows zip card tick **Windows** and **Windows 64-bit** if it reads `DownloadableIncomplete` (leave **Is Installer?** off), and click **Save Release**.
-- If Game Jolt asks for the executable or launch option, enter **`ZX Spectrum Emulator.exe`**.
+## Uploading without the token
 
-These fields are stored per build on Game Jolt's side; future uploads still run automatically from GitHub.
-
-## Manual upload fallback
-
-Every run of the workflow attaches the browser zip, the Windows zip and `SHA256SUMS.txt` to the run under **Actions → Publish to Game Jolt → latest run → Artifacts**. If the token is not set or an upload fails, download `gamejolt-browser-build` and `gamejolt-windows-build` there and upload them from the package's release edit tab at <https://gamejolt.com/dashboard/games/1135231/packages/1169206>:
-
-1. Create or edit the release, then use **Upload Browser Build** for `ZX-Spectrum-Emulator-browser.zip` and fill in **Width `1000`**, **Height `750`**.
-2. Use **Upload Downloadable Build** for `ZX-Spectrum-Emulator-Windows.zip`, tick **Windows** and **Windows 64-bit**, and enter **`ZX Spectrum Emulator.exe`** as the launch option.
-3. Click **Save Release** / **Publish Release**, and publish the game page itself from the manage page once the thumbnail and details are filled in.
+The latest zips are always on `gamejolt-build`, and every workflow run also attaches the browser zip, the Windows zip and `SHA256SUMS.txt` under **Actions → Publish to Game Jolt → latest run → Artifacts**. From the package's release edit tab at <https://gamejolt.com/dashboard/games/1135231/packages/1169206>, fetch the raw zips, set the build fields as above and click **Publish Release**.
 
 ## Windows launcher
 
