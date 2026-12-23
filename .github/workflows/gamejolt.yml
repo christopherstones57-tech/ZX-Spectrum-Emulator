@@ -84,6 +84,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    needs: [windows]
     runs-on: ubuntu-latest
     steps:
       - name: Check out the app

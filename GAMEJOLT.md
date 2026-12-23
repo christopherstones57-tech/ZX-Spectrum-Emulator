@@ -22,7 +22,7 @@ The game page and package are created. Still to add on the Game Jolt dashboard b
 `.github/workflows/gamejolt.yml` runs on every push to `main` that touches the app, the launcher or the workflow, and on **Actions → Publish to Game Jolt → Run workflow**. It has three jobs:
 
 - **windows** (windows-latest) — runs the launcher tests in `windows/`, builds `ZXSpectrum.exe` from `windows/` with Go (`GOOS=windows GOARCH=amd64`, no console window), checks that it starts with the `MZ` program header, and attaches it to the run as the `zx-spectrum-windows-exe` artifact.
-- **publish** (ubuntu) — packs the app's own files listed in `scripts/gamejolt-files.txt` twice:
+- **publish** (ubuntu, after **windows**) — packs the app's own files listed in `scripts/gamejolt-files.txt` twice:
   - `ZX-Spectrum-Emulator-browser.zip`: `index.html`, its scripts, its stylesheet and the icons, with `index.html` at the root. This is the build Game Jolt plays in the page.
   - `ZX-Spectrum-Emulator-Windows.zip`: the same files plus `ZX Spectrum Emulator.exe` at the root, stored whole. This is the download Windows players unzip and run.
   - It checks that `index.html` is at the root of the browser zip and `ZX Spectrum Emulator.exe` is at the root of the Windows zip, writes `SHA256SUMS.txt`, and attaches the two zips and the checksums to the run as the `gamejolt-browser-build`, `gamejolt-windows-build` and `gamejolt-checksums` artifacts.
