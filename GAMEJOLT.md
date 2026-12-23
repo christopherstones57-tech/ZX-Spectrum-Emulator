@@ -9,13 +9,14 @@ The emulator's Game Jolt page is at <https://gamejolt.com/games/zx-spectrum-emul
 | Game page | <https://gamejolt.com/games/zx-spectrum-emulator/1135231> (game ID `1135231`) |
 | Package | ZX Spectrum Emulator (`1169206`), free, primary |
 | Maturity | All Ages |
+| Thumbnail | uploaded (1280×720 PNG) on the Design tab |
 | Website link | <https://christopherstones57-tech.github.io/ZX-Spectrum-Emulator/> |
 | Repository | <https://github.com/christopherstones57-tech/ZX-Spectrum-Emulator> |
 | Browser build | `ZX-Spectrum-Emulator-browser.zip`, uploaded as a Browser **HTML** build |
 | Windows download | `ZX-Spectrum-Emulator-Windows.zip`, with `ZX Spectrum Emulator.exe` at the root, uploaded as a downloadable build |
 | Repository secret still needed | `GJPUSH_TOKEN` (see below) |
 
-The game page and package are created. Still to add on the Game Jolt dashboard before the page is published: a **Game Thumbnail** (1280×720 PNG) on the Design tab, then **Publish** on the manage page. The build cards also need their platform fields: the browser build uses **Width `1000`** and **Height `750`**; the Windows zip's card needs **Windows** and **Windows 64-bit** ticked (the ZIP is portable, so **Is Installer?** stays off) with launch option **`ZX Spectrum Emulator.exe`**.
+The game page, package, thumbnail and maturity rating are created; the page is still a draft. The remaining Game Jolt dashboard fields are optional artwork (a 1280×320 Game Header and in-context screenshots on the Design tab) and **Publish** on the manage page once the first release is uploaded. The build cards also need their platform fields: the browser build uses **Width `1000`** and **Height `750`**; the Windows zip's card needs **Windows** and **Windows 64-bit** ticked (the ZIP is portable, so **Is Installer?** stays off) with launch option **`ZX Spectrum Emulator.exe`**.
 
 ## What the workflow does
 
