@@ -23,7 +23,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: gamejolt-publish
@@ -140,6 +140,25 @@ jobs:
           sha256sum "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP" > dist/SHA256SUMS.txt
           ls -lh "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP" dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
+
+      - name: Keep the zips on the gamejolt-build branch
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          KEEP="$RUNNER_TEMP/gamejolt-build"
+          rm -rf "$KEEP"
+          mkdir -p "$KEEP"
+          cp "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP" "$KEEP/"
+          cd "$KEEP"
+          git init -q -b gamejolt-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Keep the zips for Game Jolt"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gamejolt-build
+          echo "The zips are at https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/gamejolt-build/${BROWSER_ZIP} and https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/gamejolt-build/${WINDOWS_ZIP}"
 
       - name: Upload the browser build as an artifact
         uses: actions/upload-artifact@v4
