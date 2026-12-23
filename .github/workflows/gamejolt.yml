@@ -1,0 +1,227 @@
+name: Publish to Game Jolt
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gamejolt.yml'
+      - 'index.html'
+      - 'selftest.html'
+      - 'soundcheck.html'
+      - 'tunecheck.html'
+      - 'css/**'
+      - 'js/**'
+      - 'favicon.png'
+      - 'apple-touch-icon.png'
+      - 'windows/**'
+      - 'scripts/gamejolt-files.txt'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Game Jolt release version (semver, blank = automatic 0.1.<run>)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gamejolt-publish
+  cancel-in-progress: false
+
+env:
+  GJPUSH_VERSION: v0.5.0
+  GAMEJOLT_RELEASE: ${{ github.event.inputs.release || format('0.1.{0}', github.run_number) }}
+  GJPUSH_TOKEN: ${{ secrets.GJPUSH_TOKEN }}
+  GAMEJOLT_GAME_ID: ${{ secrets.GAMEJOLT_GAME_ID || '1135231' }}
+  GAMEJOLT_PACKAGE_ID: ${{ secrets.GAMEJOLT_PACKAGE_ID || '1169206' }}
+  BROWSER_ZIP: ZX-Spectrum-Emulator-browser.zip
+  WINDOWS_ZIP: ZX-Spectrum-Emulator-Windows.zip
+  WINDOWS_EXE: ZX Spectrum Emulator.exe
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Test the launcher
+        working-directory: windows
+        run: go test ./...
+
+      - name: Build the Windows program
+        working-directory: windows
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: go build -trimpath -ldflags '-s -w -H=windowsgui' -o ZXSpectrum.exe .
+
+      - name: Check the program is a Windows program
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath 'windows/ZXSpectrum.exe'
+          if ($exe.Length -lt 100000) { throw 'The Windows program is unexpectedly small.' }
+          $head = [System.IO.File]::ReadAllBytes($exe.FullName)[0..1]
+          if ($head[0] -ne 0x4d -or $head[1] -ne 0x5a) { throw 'The build is not a Windows program.' }
+          Write-Host ('ZXSpectrum.exe: {0:N0} bytes' -f $exe.Length)
+
+      - name: Upload the Windows program as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zx-spectrum-windows-exe
+          path: windows/ZXSpectrum.exe
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v5
+
+      - name: Download the Windows program
+        uses: actions/download-artifact@v4
+        with:
+          name: zx-spectrum-windows-exe
+          path: dist/exe
+
+      - name: Install zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip
+
+      - name: Pack the browser build and the Windows build
+        run: |
+          set -euo pipefail
+          rm -rf dist/stage-browser dist/stage-windows
+          mkdir -p dist/stage-browser dist/stage-windows
+          missing=0
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing app file: $file"
+              missing=1
+              continue
+            fi
+            for stage in dist/stage-browser dist/stage-windows; do
+              mkdir -p "$stage/$(dirname "$file")"
+              cp "$file" "$stage/$file"
+            done
+          done < scripts/gamejolt-files.txt
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+
+          cp dist/exe/ZXSpectrum.exe "dist/stage-windows/$WINDOWS_EXE"
+
+          (cd dist/stage-browser && zip -q -r -9 "../$BROWSER_ZIP" .)
+          (cd dist/stage-windows && zip -q -r -0 "../$WINDOWS_ZIP" .)
+
+          unzip -Z1 "dist/$BROWSER_ZIP" | sed 's#^\./##' > dist/browser-files.txt
+          unzip -Z1 "dist/$WINDOWS_ZIP" | sed 's#^\./##' > dist/windows-files.txt
+          if ! grep -Fxq 'index.html' dist/browser-files.txt; then
+            echo "::error::The browser zip does not hold index.html at its root."
+            exit 1
+          fi
+          if ! grep -Fxq "$WINDOWS_EXE" dist/windows-files.txt; then
+            echo "::error::The Windows zip does not hold $WINDOWS_EXE at its root."
+            exit 1
+          fi
+
+          sha256sum "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP" > dist/SHA256SUMS.txt
+          ls -lh "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP" dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload the browser build as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamejolt-browser-build
+          path: dist/ZX-Spectrum-Emulator-browser.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the Windows build as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamejolt-windows-build
+          path: dist/ZX-Spectrum-Emulator-Windows.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the checksums as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamejolt-checksums
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  upload:
+    needs: [windows, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the browser build
+        uses: actions/download-artifact@v4
+        with:
+          name: gamejolt-browser-build
+          path: dist
+
+      - name: Download the Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: gamejolt-windows-build
+          path: dist
+
+      - name: Upload the browser build and the Windows build to Game Jolt
+        if: env.GJPUSH_TOKEN != '' && env.GAMEJOLT_GAME_ID != '' && env.GAMEJOLT_PACKAGE_ID != ''
+        run: |
+          set -euo pipefail
+          echo "Uploading release $GAMEJOLT_RELEASE to game $GAMEJOLT_GAME_ID, package $GAMEJOLT_PACKAGE_ID"
+          curl -fsSL -o /tmp/gjpush.zip \
+            "https://github.com/gamejolt/cli/releases/download/${GJPUSH_VERSION}/linux.zip"
+          mkdir -p /tmp/gjpush
+          unzip -q -o /tmp/gjpush.zip -d /tmp/gjpush
+          GJPUSH_BIN="$(find /tmp/gjpush -type f -name 'gjpush' | head -n 1)"
+          if [ -z "$GJPUSH_BIN" ]; then
+            GJPUSH_BIN="$(find /tmp/gjpush -type f -name 'gjpush*' | head -n 1)"
+          fi
+          if [ -z "$GJPUSH_BIN" ]; then
+            echo "::error::Could not find the gjpush binary in the Game Jolt CLI release."
+            find /tmp/gjpush -maxdepth 3 -ls
+            exit 1
+          fi
+          chmod +x "$GJPUSH_BIN"
+          "$GJPUSH_BIN" --version
+          ls -lh "dist/$BROWSER_ZIP" "dist/$WINDOWS_ZIP"
+
+          # The browser build goes first and creates the release; the Windows
+          # zip joins the same release as a downloadable build (GJPush's
+          # desktop mode, without --browser).
+          "$GJPUSH_BIN" \
+            --token="$GJPUSH_TOKEN" \
+            --game="$GAMEJOLT_GAME_ID" \
+            --package="$GAMEJOLT_PACKAGE_ID" \
+            --release="$GAMEJOLT_RELEASE" \
+            --browser \
+            --no-resume \
+            "dist/$BROWSER_ZIP"
+          "$GJPUSH_BIN" \
+            --token="$GJPUSH_TOKEN" \
+            --game="$GAMEJOLT_GAME_ID" \
+            --package="$GAMEJOLT_PACKAGE_ID" \
+            --release="$GAMEJOLT_RELEASE" \
+            --no-resume \
+            "dist/$WINDOWS_ZIP"
+
+      - name: Note the missing Game Jolt token
+        if: env.GJPUSH_TOKEN == ''
+        run: |
+          echo "::notice::Missing repository secret: GJPUSH_TOKEN. Add it in Settings → Secrets and variables → Actions (see GAMEJOLT.md) to enable automatic Game Jolt uploads of the browser build and the Windows zip. Both zips and their SHA-256 checksums are attached to this run as artifacts."
